@@ -25,6 +25,9 @@ const FIELDS = {
     marks: ['Marks', 'e.g. 20', 'Total marks.'],
     link: ['Link', 'https://', 'A question bank, a Drive folder or a meeting link.'],
     details: ['Details', 'Anything students should know or bring', 'Shown when someone opens this entry.'],
+    syllabus: ['More syllabus', 'One topic per line', 'For topics that are not in the chapter list. The study planner spreads each line over the days before, like a chapter.'],
+    group_work: ['Done by', '', 'For group work, students form groups under Groups and get a shared place for it.'],
+    group_size: ['Group size', 'e.g. 5', 'The most people in one group. Leave it empty to let each leader decide.'],
     apply_from: ['Change it from', '', 'Earlier classes keep their old time, and everyone keeps their notes.'],
   },
   'form.personal': {
@@ -53,6 +56,7 @@ const FIELDS = {
     kind: ['Type', '', 'Core courses go to everyone in the semester. Major and minor courses go to students who pick them.'],
     track_id: ['Subject area', '', 'Students who choose this major or minor can pick the course.'],
     credit: ['Credit', 'e.g. 3', 'Credit hours.'],
+    study_type: ['How to study it', '', 'Splits study time into reading and math practice. Each student can change it for themselves.'],
     instructor: ['Instructor', 'e.g. Dr. Rahman', 'Who teaches it.'],
     instructor_contact: ['Contact', 'Email, phone or office hours', 'How students can reach the instructor.'],
     room: ['Usual room', 'e.g. Room 402', 'Filled in for you when you add a class.'],
@@ -98,6 +102,32 @@ const FIELDS = {
     title: ['Notice', 'e.g. Bring calculators tomorrow', 'Goes to everyone in the semester, or only one course.'],
     body: ['More', 'Optional', 'Shown under the notice.'],
     course_id: ['Who gets it', 'Everyone in the semester', 'Pick a course to tell only its students.'],
+    links: ['Links', 'https://docs.google.com/spreadsheets/…', 'A Google Sheet, form, folder or any web page.'],
+  },
+  'form.file': {
+    url: ['Google Drive link', 'https://drive.google.com/file/d/…', 'In Drive, set sharing to "Anyone with the link", or others will see a request page.'],
+    title: ['Name', 'e.g. Chapter 4 slides', 'Shown in the list.'],
+    course_id: ['Course', 'Choose a course', 'Files are grouped by course.'],
+    note: ['Note', 'e.g. Read pages 10 to 24', 'Shown under the name.'],
+  },
+  'form.group': {
+    course_id: ['Course', 'Choose a course', 'You can be in one group for each course or assignment.'],
+    item_id: ['For', 'All group work in this course', 'Pick one assignment if groups change each time.'],
+    name: ['Group name', 'Optional', 'The number is given by itself. The CR can change it.'],
+    max_size: ['Most members', '', 'Nobody can join once the group is full.'],
+    chat_days: ['Delete chat after', '', 'Group messages older than this are deleted from every member\'s device.'],
+  },
+  'form.prep': {
+    due: ['Work is due', '', 'The nights are placed just before this day.'],
+    nights: ['Nights', '', 'How many nights to work together.'],
+    start: ['Starts at', '', 'The same time every night.'],
+    minutes: ['Minutes', '', 'How long each night lasts.'],
+    parts: ['What to do', 'One task per line', 'The tasks are divided over the nights.'],
+    link: ['Meeting link', 'https://meet.google.com/…', 'Shown on each night.'],
+    room: ['Place', 'e.g. Hall reading room', 'Where you meet.'],
+  },
+  'form.journal': {
+    body: ['Journal', 'What did you do? What was hard?', 'Only you can read this.'],
   },
   'form.holiday': {
     title: ['Reason', 'e.g. Eid holiday', 'Shown on the days off.'],
@@ -137,6 +167,17 @@ const TEXTS = {
   'todos.tip': 'Your own list. Nobody else can see it.',
   'pages.title': 'Pages',
   'pages.tip': 'Free notes on anything: formulas, summaries, ideas.',
+  'files.title': 'Course files',
+  'files.tip': 'PDFs and other files from Google Drive, grouped by course.',
+  'announcements.title': 'Announcements',
+  'announcements.tip': 'From your CR and the SuperUser.',
+  'groups.title': 'Groups',
+  'groups.tip': 'For assignments, term papers and presentations done together.',
+  'chat.title': 'Chat',
+  'chat.tip': 'Messages are kept on your device, not on the server. A message waits on the server only until the other person\'s device has it.',
+  'journal.title': 'Study journal',
+  'types.title': 'How do you study each course?',
+  'types.body': 'Study time is split into reading and math practice to match.',
   'notifications.title': 'Notifications',
   'settings.title': 'Settings',
   'cr.title': 'CR dashboard',
@@ -148,7 +189,7 @@ const TEXTS = {
 
 export const DEFAULT_TEXTS = {};
 export const TEXT_GROUPS = [];
-const NAMES = { 'form.auth': 'Sign in and sign up', 'form.routine': 'Routine dialog', 'form.personal': 'Personal routine dialog', 'form.course': 'Course form', 'form.book': 'Book form', 'form.chapter': 'Chapter form', 'form.todo': 'To-do form', 'form.session': 'Study session form', 'form.study': 'Study plan settings', 'form.note': 'Class notes', 'form.notice': 'Notice form', 'form.holiday': 'Days off form' };
+const NAMES = { 'form.auth': 'Sign in and sign up', 'form.routine': 'Routine dialog', 'form.personal': 'Personal routine dialog', 'form.course': 'Course form', 'form.book': 'Book form', 'form.chapter': 'Chapter form', 'form.todo': 'To-do form', 'form.session': 'Study session form', 'form.study': 'Study plan settings', 'form.note': 'Class notes', 'form.notice': 'Announcement form', 'form.file': 'File form', 'form.group': 'Group form', 'form.prep': 'Group night prep', 'form.journal': 'Study journal', 'form.holiday': 'Days off form' };
 for (const [g, fields] of Object.entries(FIELDS)) {
   const rows = [];
   for (const [f, [label, hint, tip]] of Object.entries(fields)) {
@@ -160,4 +201,4 @@ TEXT_GROUPS.push({ id: 'screens', name: 'Screen titles and messages', rows: Obje
 Object.assign(DEFAULT_TEXTS, TEXTS);
 export const FORM_FIELDS = Object.fromEntries(['routine', 'personal', 'course'].map((f) => [f, Object.keys(FIELDS[`form.${f}`])]));
 // Fields the app cannot work without: they can be reworded, not hidden.
-export const FIXED_FIELDS = ['tag_id', 'course_id', 'repeat', 'weekdays', 'date', 'start_time', 'end_time', 'apply_from', 'semester_id', 'kind', 'track_id', 'color'];
+export const FIXED_FIELDS = ['tag_id', 'course_id', 'repeat', 'weekdays', 'date', 'start_time', 'end_time', 'apply_from', 'semester_id', 'kind', 'track_id', 'color', 'group_work', 'study_type'];

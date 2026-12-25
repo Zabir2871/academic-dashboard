@@ -1,10 +1,11 @@
 'use client';
-import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
-import { Bold, Check, CircleHelp, Heading2, List, ListTodo, X } from 'lucide-react';
+import { cloneElement, isValidElement, useLayoutEffect, useEffect, useId, useRef, useState } from 'react';
+import { Bold, Check, CircleHelp, Heading2, List, ListTodo, Minus, Plus, X } from 'lucide-react';
 import { useApp } from './store.jsx';
-import { DAYS_SHORT } from '../shared/schedule.js';
+import { DAYS_SHORT, clock } from '../shared/schedule.js';
+import { COLORS } from '../shared/colors.js';
 
-export const COLORS = ['green', 'teal', 'blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'brown', 'grey'];
+export { COLORS };
 export const cx = (...a) => a.filter(Boolean).join(' ');
 
 export function Btn({ kind = '', icon: Icon, tip, busy, children, className, ...p }) {
@@ -73,13 +74,13 @@ export function Toast() {
   );
 }
 
-export function Dialog({ title, onClose, children, foot, wide, head }) {
+export function Dialog({ title, onClose, children, foot, wide, head, className }) {
   const ref = useRef(null);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => { const d = ref.current; if (!d.open) d.showModal(); return () => { if (d.open) d.close(); }; }, []);
   return (
-    <dialog ref={ref} className={cx('dialog', wide && 'wide')} aria-label={title} onCancel={(e) => { e.preventDefault(); close.current(); }} onPointerDown={(e) => { if (e.target === ref.current) ref.current.dataset.down = '1'; else delete ref.current.dataset.down; }} onClick={(e) => { if (e.target === ref.current && ref.current.dataset.down) close.current(); }}>
+    <dialog ref={ref} className={cx('dialog', wide && 'wide', className)} aria-label={title} onCancel={(e) => { e.preventDefault(); close.current(); }} onPointerDown={(e) => { if (e.target === ref.current) ref.current.dataset.down = '1'; else delete ref.current.dataset.down; }} onClick={(e) => { if (e.target === ref.current && ref.current.dataset.down) close.current(); }}>
       <div className="dialog-in">
         <header><h2>{title}</h2>{head}<Btn icon={X} tip="Close" onClick={() => close.current()} /></header>
         <div className="dialog-body">{children}</div>
@@ -241,6 +242,81 @@ export function NoteEditor({ value, onSave, placeholder, tall, startOpen }) {
     </div>
   );
 }
+/** A course on its own colour. Used wherever a course is mentioned. */
+export function Course({ c, long }) {
+  if (!c) return null;
+  return <span className={cx('coursechip', 'c-' + c.color)}>{long ? c.title : c.short || c.code || c.title}</span>;
+}
+export const EventName = ({ o, w, long }) => { const { c, text } = w.parts(o, long); return <>{c && <Course c={c} />}{c && text ? ' ' : ''}{text}</>; };
+
+/** The start time is bold. Once it has begun, the end time is bold instead. */
+export function Times({ date, start, end, stack }) {
+  const { today, time, h24 } = useApp();
+  if (!start) return <span className="times"><b>Any time</b></span>;
+  const on = date === today && !!end && start <= time && time < end;
+  const A = on ? 'span' : 'b';
+  const B = on ? 'b' : 'span';
+  return <span className={cx('times', stack && 'stack', on && 'on')}><A>{clock(start, h24)}</A>{end && <>{!stack && ' to '}<B>{clock(end, h24)}</B></>}</span>;
+}
+
+/** Ticks off a class, assignment or exam. */
+export function DoneBox({ o, w }) {
+  const { act, today } = useApp();
+  if (!w.src.results || o.cancelled) return null;
+  const kind = o.tag?.kind;
+  if (kind !== 'exam' && kind !== 'deadline' && o.date > today) return null;
+  const word = kind === 'class' ? 'Attended' : kind === 'deadline' ? 'Submitted' : kind === 'exam' ? 'Finished' : 'Done';
+  const res = w.results.get(o.key);
+  const row = { item_id: o.item_id, date: o.orig_date, marks: res?.marks || '' };
+  return <Check2 checked={res?.done} tip={res?.done ? word : `Mark as ${word.toLowerCase()}`} aria-label={`${word}: ${w.name(o)}`} onChange={(done) => act('result.save', { ...row, done }, { now: (d) => ({ ...d, results: [...d.results.filter((r) => !(r.item_id === o.item_id && r.date === o.orig_date)), { ...row, done }] }) })} />;
+}
+
+/** A number with minus and plus, easy to hit with a thumb. */
+export function Num({ value, onChange, min = 1, max = 600, step = 1, label, unit }) {
+  const n = Number(value) || 0;
+  const to = (x) => onChange(Math.min(max, Math.max(min, x)));
+  return (
+    <span className="stepnum" role="group" aria-label={label}>
+      <button type="button" aria-label={`Less: ${label}`} disabled={n <= min} onClick={() => to(step > 1 ? Math.ceil(n / step) * step - step : n - 1)}><Minus size={15} aria-hidden /></button>
+      <input type="number" inputMode="numeric" value={value} min={min} max={max} aria-label={label} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} onBlur={() => to(n)} />{unit && <span>{unit}</span>}
+      <button type="button" aria-label={`More: ${label}`} disabled={n >= max} onClick={() => to(step > 1 ? Math.floor(n / step) * step + step : n + 1)}><Plus size={15} aria-hidden /></button>
+    </span>
+  );
+}
+
+/** Shows as many children as there is room for. The rest are behind "See more", which opens them all. */
+export function Fit({ items, render, title, empty, full }) {
+  const box = useRef(null);
+  const [n, setN] = useState(items.length);
+  const [y, setY] = useState(0); // where the last visible row ends
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const kids = [...el.firstChild.children];
+      const H = el.clientHeight;
+      const bottom = (k) => k.offsetTop + k.offsetHeight;
+      if (!kids.length || bottom(kids.at(-1)) <= H + 1) setN(kids.length);
+      else { let c = 0; while (c < kids.length && bottom(kids[c]) <= H - 24) c++; setN(c); setY(c ? bottom(kids[c - 1]) : 0); }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(el.firstChild);
+    return () => ro.disconnect();
+  }, [items]);
+  const rest = items.length - n;
+  return (
+    <div className="fit" ref={box}>
+      <div className="fit-list">{items.map((x, i) => <div key={x.key ?? x.id ?? i} style={i >= n ? { visibility: 'hidden' } : undefined} inert={i >= n || undefined}>{render(x)}</div>)}</div>
+      {!items.length && empty}
+      {rest > 0 && <button type="button" className="seemore" style={{ top: y }} onClick={() => setOpen(true)}>{n ? `See ${rest} more` : `See all ${rest}`}</button>}
+      {open && <Dialog wide title={title} onClose={() => setOpen(false)}>{full ? full(() => setOpen(false)) : <div className="list" onClick={(e) => { if (e.target.closest('a')) setOpen(false); }}>{items.map((x, i) => <div key={x.key ?? x.id ?? i}>{render(x)}</div>)}</div>}</Dialog>}
+    </div>
+  );
+}
+
 export function useAsk() {
   const [ask, set] = useState(null);
   return [ask ? <Confirm {...ask} onClose={() => set(null)} /> : null, set];

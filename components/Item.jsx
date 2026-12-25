@@ -1,9 +1,9 @@
 'use client';
 // One routine entry: reading it, editing it, moving it, adding it to a calendar, planning for it.
 import { useMemo, useState } from 'react';
-import { Apple, CalendarPlus, CalendarClock, Pencil, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { Apple, CalendarPlus, CalendarClock, Pencil, RotateCcw, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { canManage, go, store, useApp, useWorld } from './store.jsx';
-import { Area, Btn, Check2, ColorPick, Confirm, CustomFields, CustomValues, DayPick, Dialog, DoBtn, Ext, Field, Input, NoteEditor, Prop, Seg, Select, Tag, cx } from './ui.jsx';
+import { Area, Btn, Check2, ColorPick, Confirm, Course, CustomFields, CustomValues, DayPick, Dialog, DoBtn, DoneBox, Ext, Field, Input, NoteEditor, Prop, Seg, Select, Tag, cx } from './ui.jsx';
 import { DAYS, addDays, diffDays, niceDate, overlaps, relativeDay, weekdayOf } from '../shared/schedule.js';
 import { googleUrl, makeIcs } from '../shared/calendar.js';
 
@@ -21,7 +21,9 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
   if (!item || !o) return <Dialog title="Not in your routine" onClose={onClose}><p>This entry was removed or moved to another course.</p></Dialog>;
 
   const mineItem = !!item.owner_id;
-  const edit = mineItem || canManage(data.me, item.semester_id);
+  const grp = item.group_id ? w.group.get(item.group_id) : null;
+  const edit = mineItem || (item.group_id ? grp?.leader_id === data.me.id : canManage(data.me, item.semester_id));
+  const myGroup = item.group_work && data.groups.find((g) => (g.item_id === item.id || (!g.item_id && g.course_id === item.course_id)) && g.members.some((m) => m.user_id === data.me.id && m.status === 'member'));
   const own = !src || w.src.notes; // a CR looking at another section has no notes of their own here
   const task = w.isTask(o);
   const res = w.results.get(o.key);
@@ -30,7 +32,7 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
   const done = async (action, payload, ok) => { const r = await act(action, payload, { ok }); if (r) await reload?.(); return r; };
   const c = o.course;
 
-  if (sub === 'edit') return <ItemForm item={item} date={o.orig_date} src={src} personal={mineItem} semesterId={item.semester_id} onClose={() => setSub(null)} onSaved={() => { reload?.(); onClose(); }} />;
+  if (sub === 'edit') return <ItemForm item={item} date={o.orig_date} src={src} personal={mineItem} group={grp} semesterId={item.semester_id} onClose={() => setSub(null)} onSaved={() => { reload?.(); onClose(); }} />;
   if (sub === 'move') return <MoveDialog o={o} w={w} onClose={() => setSub(null)} onDone={async (p) => { const r = await done('item.change', { item_id: item.id, date: o.orig_date, action: 'change', ...p }, 'Moved'); if (r) onClose(); }} />;
   if (sub === 'cancel') return <CancelDialog o={o} w={w} onClose={() => setSub(null)} onDone={async (p) => { const r = await done('item.change', { item_id: item.id, date: o.orig_date, action: 'cancel', ...p }, 'Cancelled'); if (r) setSub(null); }} />;
   if (sub === 'delete') return <DeleteDialog o={o} item={item} w={w} today={today} onClose={() => setSub(null)} onDone={async (p) => { const r = await done('item.delete', { id: item.id, ...p }, 'Removed'); if (r) onClose(); }} />;
@@ -43,23 +45,26 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
         <Btn icon={Pencil} onClick={() => setSub('edit')}>Edit</Btn>
         {o.cancelled || o.changed ? <DoBtn icon={RotateCcw} run={() => done('item.change', { item_id: item.id, date: o.orig_date, action: 'restore' }, 'Back to the usual time')}>Undo change</DoBtn> : null}
         {!o.cancelled && <Btn icon={CalendarClock} onClick={() => setSub('move')}>Move</Btn>}
-        {!o.cancelled && !mineItem && <Btn icon={X} onClick={() => setSub('cancel')}>{`Cancel ${o.tag?.kind === 'class' ? 'class' : o.tag?.name || 'it'}`}</Btn>}
+        {!o.cancelled && !mineItem && !grp && <Btn icon={X} onClick={() => setSub('cancel')}>{`Cancel ${o.tag?.kind === 'class' ? 'class' : o.tag?.name || 'it'}`}</Btn>}
         <Btn icon={Trash2} kind="quiet" onClick={() => setSub('delete')}>Delete</Btn>
       </>
     )}>
       <div className="item-top">
         <Tag tag={o.tag} />
         {mineItem && <span className="muted">Only you can see this</span>}
+        {grp && <a className="tag c-indigo" href={`#/groups/${grp.id}`}>Group {grp.number}</a>}
+        {item.group_work && <span className="tag c-indigo"><Users size={13} aria-hidden />Group work{item.group_size ? `, up to ${item.group_size}` : ''}</span>}
         {o.cancelled && <span className="state red">Cancelled</span>}
         {o.changed && !o.cancelled && <span className="state amber">Moved from {niceDate(o.orig_date)}, {w.span(item.start_time, item.end_time)}</span>}
       </div>
       <dl className="props">
         <Prop label="When">{niceDate(o.date, { short: false })}, {w.span(o.start, o.end)} <span className="muted">({relativeDay(o.date, today).toLowerCase()})</span></Prop>
         <Prop label={t(`form.${mineItem ? 'personal' : 'routine'}.room.label`)}>{o.room}</Prop>
-        <Prop label="Course">{c && <a href={`#/course/${c.id}`}>{[c.code, c.title].filter(Boolean).join(' ')}</a>}</Prop>
+        <Prop label="Course">{c && <a className="courselink" href={`#/course/${c.id}`}><Course c={c} long /> <span>{c.code}</span></a>}{item.all_courses && 'All courses of the semester'}</Prop>
         <Prop label="Instructor">{c?.instructor}</Prop>
         <Prop label={t('form.routine.marks.label')}>{item.marks}</Prop>
-        <Prop label={t('form.routine.chapter_ids.label')}>{item.chapter_ids.length ? <ul className="plain">{item.chapter_ids.map((x) => w.chapter.get(x)).filter(Boolean).map((x) => <li key={x.id}>{x.title}</li>)}</ul> : null}</Prop>
+        <Prop label={t('form.routine.chapter_ids.label')}>{item.chapter_ids.length ? <ul className="plain">{item.chapter_ids.map((x) => w.chapter.get(x)).filter(Boolean).map((x) => <li key={x.id}>{item.all_courses && <Course c={w.course.get(x.course_id)} />} {x.title}</li>)}</ul> : item.all_courses ? 'Everything in every course' : null}</Prop>
+        <Prop label={t('form.routine.syllabus.label')}>{item.syllabus && <span className="pre">{item.syllabus}</span>}</Prop>
         <Prop label="Link">{item.link && <Ext href={item.link} />}</Prop>
         <CustomValues form={mineItem ? 'personal' : 'routine'} value={item.custom} />
         <Prop label="Note about the change">{o.change_note}</Prop>
@@ -68,9 +73,11 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
       {!o.cancelled && o.date >= today && (
         <div className="row-actions">
           <Btn icon={CalendarPlus} onClick={() => setSub('calendar')}>Add to calendar</Btn>
-          {task && own && <Btn icon={Sparkles} kind={planned ? '' : 'primary'} onClick={() => setSub('plan')}>{planned ? 'Change study plan' : 'Plan study time'}</Btn>}
+          {item.group_work && own && <Btn icon={Users} onClick={() => go(myGroup ? `groups/${myGroup.id}` : `groups/for/${item.id}`)}>{myGroup ? `Open Group ${myGroup.number}` : 'Find or make a group'}</Btn>}
+          {task && own && !grp && <Btn icon={Sparkles} kind={planned ? '' : 'primary'} onClick={() => setSub('plan')}>{planned ? 'Change study plan' : 'Plan study time'}</Btn>}
         </div>
       )}
+      {!task && own && !o.cancelled && o.date <= today && <div className="attend"><DoneBox o={o} w={w} /><span>{o.tag?.kind === 'class' ? 'I attended this class' : 'Done'}</span></div>}
       {task && own && <ResultRow key={o.key} o={o} res={res} total={item.marks} act={act} />}
       {!task && own && o.date <= today && (
         <>
@@ -184,7 +191,7 @@ export function CalendarDialog({ o, w, onClose }) {
 function PlanDialog({ o, w, rule, onClose }) {
   const { act, today } = useApp();
   const left = diffDays(today, o.date);
-  const [v, set] = useState({ lead: rule?.lead || Math.max(1, Math.min(4, left)), minutes: rule?.minutes || 60, ramp: rule?.ramp ?? true });
+  const [v, set] = useState({ notify: rule?.notify !== false, lead: rule?.lead || Math.max(1, Math.min(4, left)), minutes: rule?.minutes || 60, ramp: rule?.ramp ?? true });
   const save = async (extra = {}) => { const r = await act('study.plan_event', { item_id: o.item_id, label: w.name(o), ...v, ...extra }, { ok: extra.remove ? 'Plan removed' : 'Study time added to your week' }); if (r) { onClose(); if (!extra.remove) go('study'); } };
   return (
     <Dialog title={`Study plan for ${w.name(o)}`} onClose={onClose} foot={<>{rule && <DoBtn kind="quiet" run={() => save({ remove: true })}>Remove plan</DoBtn>}<Btn onClick={onClose}>Back</Btn><DoBtn kind="primary" run={() => save()}>{rule ? 'Save plan' : 'Make the plan'}</DoBtn></>}>
@@ -193,23 +200,27 @@ function PlanDialog({ o, w, rule, onClose }) {
         <Field label="Start this many days before"><Input type="number" min={1} max={45} value={v.lead} onChange={(x) => set({ ...v, lead: x })} /></Field>
         <Field label="Minutes a day"><Input type="number" min={5} step={5} value={v.minutes} onChange={(x) => set({ ...v, minutes: x })} /></Field>
         <div className="field wide"><Check2 checked={v.ramp} onChange={(ramp) => set({ ...v, ramp })}>Start light and do more each day</Check2></div>
+        <div className="field wide"><Check2 checked={v.notify} onChange={(notify) => set({ ...v, notify })}>Remind me about these sessions</Check2></div>
       </div>
+      {(o.item.chapter_ids.length > 0 || o.item.syllabus || o.item.all_courses) && <p className="muted small">The whole syllabus is shared out over these days. The last day is for revision.</p>}
       {v.lead > left && left > 0 && <p className="muted small">Only {left} {left === 1 ? 'day is' : 'days are'} left, so the plan starts today.</p>}
     </Dialog>
   );
 }
 
 /** The dialog for adding or editing anything in a routine. The SuperUser controls its fields and words. */
-export function ItemForm({ item, date, personal, semesterId, src, preset = {}, onClose, onSaved }) {
+export function ItemForm({ item, date, personal: own, group, semesterId, src, preset = {}, onClose, onSaved }) {
+  const personal = own || !!group; // group entries use the short form
   const { data, act, today, t } = useApp();
   const w = useWorld(src);
   const form = personal ? 'personal' : 'routine';
   const k = (f) => `form.${form}.${f}`;
   const rules = data.app.form_rules[form] || {};
-  const tags = personal ? [...data.tags.filter((x) => x.owner_id), ...data.tags.filter((x) => !x.owner_id)] : data.tags.filter((x) => !x.owner_id);
+  const sem = data.semesters.find((s) => s.id === semesterId);
+  const tags = group ? data.tags.filter((x) => !x.owner_id && x.kind !== 'class') : personal ? [...data.tags.filter((x) => x.owner_id), ...data.tags.filter((x) => !x.owner_id)] : data.tags.filter((x) => !x.owner_id);
   const past = item?.repeat === 'weekly' && !!w.occ(addDays(today, -200), addDays(today, -1)).find((x) => x.item_id === item.id);
   const [v, set] = useState(() => item ? { ...item, weekdays: item.weekday === null ? [] : [item.weekday] } : {
-    tag_id: (personal ? data.tags.find((x) => x.owner_id) || tags.find((x) => x.kind === 'other') : tags.find((x) => x.kind === 'class'))?.id ?? tags[0]?.id, course_id: null, repeat: 'once', weekdays: [], date: date || today, start_time: '', end_time: '', room: '', chapter_ids: [], custom: {}, ...preset,
+    tag_id: (group ? tags.find((x) => x.name === 'Group') || tags[0] : personal ? data.tags.find((x) => x.owner_id) || tags.find((x) => x.kind === 'other') : tags.find((x) => x.kind === 'class'))?.id ?? tags[0]?.id, course_id: group?.course_id ?? null, repeat: 'once', weekdays: [], date: date || today, start_time: '', end_time: '', room: '', chapter_ids: [], custom: {}, all_courses: false, group_work: false, group_size: '', syllabus: '', ...preset,
   });
   const [scope, setScope] = useState(past ? 'from' : 'all');
   const [from, setFrom] = useState(date && date > today ? date : today);
@@ -221,12 +232,14 @@ export function ItemForm({ item, date, personal, semesterId, src, preset = {}, o
   const shown = (f) => !rules[f]?.hidden;
   const req = (f) => !!rules[f]?.required;
   const tag = data.tags.find((x) => x.id === v.tag_id);
-  const chapters = w.src.chapters.filter((c) => c.course_id === v.course_id);
+  const chapters = w.src.chapters.filter((c) => v.all_courses || c.course_id === v.course_id);
   const courses = w.src.courses;
+  const inFinals = !sem?.finals_from || !v.date || (v.date >= sem.finals_from && v.date <= (sem.finals_until || sem.finals_from));
 
   const pickTag = (id) => {
     const n = data.tags.find((x) => x.id === id);
-    set((s) => ({ ...s, tag_id: id, repeat: item ? s.repeat : n.kind === 'class' ? 'weekly' : n.kind === 'exam' || n.kind === 'deadline' ? 'once' : s.repeat }));
+    const viva = !personal && n.name.toLowerCase() === 'viva';
+    set((s) => ({ ...s, tag_id: id, ...(viva && !item ? { all_courses: true, course_id: null, chapter_ids: [], date: sem?.finals_from && sem.finals_from >= today ? sem.finals_from : s.date } : { all_courses: n.kind === 'exam' ? s.all_courses : false }), repeat: item ? s.repeat : n.kind === 'class' ? 'weekly' : n.kind === 'exam' || n.kind === 'deadline' ? 'once' : s.repeat }));
   };
   const clash = useMemo(() => {
     if (!v.start_time || !v.end_time || v.start_time >= v.end_time) return [];
@@ -236,27 +249,29 @@ export function ItemForm({ item, date, personal, semesterId, src, preset = {}, o
   }, [v, w, today, item, personal]);
 
   const save = async () => {
-    const r = await act('item.save', { ...v, personal, semester_id: semesterId, id: item?.id, apply_from: past && scope === 'from' && v.repeat === 'weekly' ? from : null, quiet }, { silent: true });
+    const r = await act('item.save', { ...v, personal: personal && !group, group_id: group?.id, semester_id: semesterId, id: item?.id, apply_from: past && scope === 'from' && v.repeat === 'weekly' ? from : null, quiet }, { silent: true });
     if (r?.error) { setError(r.error); return; }
     if (r) onSaved(r);
   };
-  const extras = ['chapter_ids', 'marks', 'link', 'details', 'from_date', 'until_date'].filter((f) => shown(f) && (f !== 'chapter_ids' || chapters.length) && (!/_date$/.test(f) || v.repeat === 'weekly'));
+  const extras = ['chapter_ids', ...(personal ? [] : ['syllabus']), 'marks', 'link', 'details', 'from_date', 'until_date'].filter((f) => shown(f) && (f !== 'chapter_ids' || chapters.length) && (f !== 'syllabus' || tag?.kind === 'exam') && (!/_date$/.test(f) || v.repeat === 'weekly'));
   const hasCustom = data.fields.some((f) => f.form === form && (!f.tag_ids.length || f.tag_ids.includes(v.tag_id)));
   const open = more || extras.some(req);
 
   return (
-    <Dialog wide title={item ? `Edit ${w.name({ ...item, course: w.course.get(item.course_id), tag: data.tags.find((x) => x.id === item.tag_id) })}` : personal ? 'Add to my routine' : 'Add to the routine'} onClose={onClose}
+    <Dialog wide title={item ? `Edit ${w.name({ ...item, course: w.course.get(item.course_id), tag: data.tags.find((x) => x.id === item.tag_id) })}` : group ? `Add for Group ${group.number}` : personal ? 'Add to my routine' : 'Add to the routine'} onClose={onClose}
       foot={<>{!personal && <span className="foot-left"><Check2 checked={!quiet} onChange={(x) => { setQuiet(!x); store.set('cr.quiet', !x); }} tip="Everyone who has this course gets a notification.">Notify students</Check2></span>}<Btn onClick={onClose}>Cancel</Btn><DoBtn kind="primary" run={save}>{item ? 'Save changes' : 'Add it'}</DoBtn></>}>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form">
         <Field k={k('tag_id')} wide group>
           <div className="tagpick">
             {tags.map((x) => <button type="button" key={x.id} className={cx('tag', 'c-' + x.color)} aria-pressed={x.id === v.tag_id} onClick={() => pickTag(x.id)}>{x.name}</button>)}
-            {personal && <button type="button" className="tag add" onClick={() => setNewTag(true)}>New tag</button>}
+            {personal && !group && <button type="button" className="tag add" onClick={() => setNewTag(true)}>New tag</button>}
           </div>
         </Field>
-        <Field k={k('course_id')} wide={!shown('title')}><Select value={v.course_id} empty onChange={(id) => { const c = w.course.get(id); set((s) => ({ ...s, course_id: id, chapter_ids: [], room: s.room || c?.room || '' })); }} options={courses.map((c) => [c.id, [c.code, c.title].filter(Boolean).join(' ')])} /></Field>
+        {!group && <Field k={k('course_id')} wide={!shown('title')}><Select value={v.all_courses ? 'all' : v.course_id} empty onChange={(id) => { if (id === 'all') { set((s) => ({ ...s, all_courses: true, course_id: null, chapter_ids: [] })); return; } const c = w.course.get(id); set((s) => ({ ...s, all_courses: false, course_id: id, chapter_ids: [], room: s.room || c?.room || '' })); }} options={[...(!personal && tag?.kind === 'exam' ? [['all', 'All courses (one exam for every course)']] : []), ...courses.map((c) => [c.id, [c.code, c.title].filter(Boolean).join(' ')])]} /></Field>}
         {shown('title') && <Field k={k('title')} need={req('title')}><Input value={v.title} onChange={up('title')} maxLength={160} /></Field>}
+        {!personal && tag?.groupable && <Field k={k('group_work')} group roomy><Seg value={!!v.group_work} onChange={up('group_work')} options={[[false, 'Single'], [true, 'Group']]} /></Field>}
+        {!personal && tag?.groupable && v.group_work && <Field k={k('group_size')}><Input type="number" min={2} max={60} value={v.group_size} onChange={up('group_size')} /></Field>}
         <Field k={k('repeat')} group roomy><Seg value={v.repeat} onChange={up('repeat')} options={[['weekly', 'Every week'], ['once', 'Once']]} /></Field>
         {v.repeat === 'weekly' ? <Field k={k('weekdays')} group roomy><DayPick value={v.weekdays} onChange={up('weekdays')} single={!!item} start={data.app.week_start} /></Field> : <Field k={k('date')} need><Input type="date" value={v.date} onChange={up('date')} /></Field>}
         <Field k={k('start_time')} need={v.repeat === 'weekly' || req('start_time')}><Input type="time" value={v.start_time} onChange={up('start_time')} /></Field>
@@ -270,7 +285,8 @@ export function ItemForm({ item, date, personal, semesterId, src, preset = {}, o
         )}
         {!open && !!extras.length && <div className="field wide"><button type="button" className="linkish" onClick={() => setMore(true)}>Add {extras.slice(0, 3).map((f) => t(k(f) + '.label').toLowerCase()).join(', ')} or more</button></div>}
         {open && <>
-          {extras.includes('chapter_ids') && <Field k={k('chapter_ids')} wide group><div className="chapterpick">{chapters.map((c) => <Check2 key={c.id} checked={v.chapter_ids.includes(c.id)} onChange={(on) => up('chapter_ids')(on ? [...v.chapter_ids, c.id] : v.chapter_ids.filter((x) => x !== c.id))}>{c.title}</Check2>)}</div></Field>}
+          {extras.includes('chapter_ids') && <Field k={k('chapter_ids')} wide group><div className="chapterpick">{chapters.map((c) => <Check2 key={c.id} checked={v.chapter_ids.includes(c.id)} onChange={(on) => up('chapter_ids')(on ? [...v.chapter_ids, c.id] : v.chapter_ids.filter((x) => x !== c.id))}>{v.all_courses && <Course c={w.course.get(c.course_id)} />} {c.title}</Check2>)}</div>{v.all_courses && !v.chapter_ids.length && <p className="muted small">Nothing ticked means everything in every course.</p>}</Field>}
+          {extras.includes('syllabus') && <Field k={k('syllabus')} wide><Area value={v.syllabus} onChange={up('syllabus')} /></Field>}
           {extras.includes('marks') && <Field k={k('marks')} need={req('marks')}><Input value={v.marks} onChange={up('marks')} /></Field>}
           {extras.includes('link') && <Field k={k('link')} need={req('link')}><Input type="url" value={v.link} onChange={up('link')} /></Field>}
           {extras.includes('from_date') && <Field k={k('from_date')}><Input type="date" value={v.from_date} onChange={up('from_date')} /></Field>}
@@ -278,6 +294,8 @@ export function ItemForm({ item, date, personal, semesterId, src, preset = {}, o
           {extras.includes('details') && <Field k={k('details')} need={req('details')} wide><Area value={v.details} onChange={up('details')} /></Field>}
         </>}
       </div>
+      {v.all_courses && !inFinals && <p className="warn">This is outside finals week ({niceDate(sem.finals_from)} to {niceDate(sem.finals_until || sem.finals_from)}). You can still save.</p>}
+      {v.all_courses && !sem?.finals_from && <p className="muted small">Finals week is not set yet. You can set it under Dates in the CR dashboard.</p>}
       <Clash list={clash} w={w} />
       {newTag && <TagDialog onClose={() => setNewTag(false)} onSaved={(id) => { setNewTag(false); set((s) => ({ ...s, tag_id: id })); }} />}
     </Dialog>
@@ -287,9 +305,9 @@ export function ItemForm({ item, date, personal, semesterId, src, preset = {}, o
 /** Personal tag (student) or official tag (SuperUser, with `official`). */
 export function TagDialog({ tag, official, onClose, onSaved }) {
   const { act } = useApp();
-  const [v, set] = useState({ name: tag?.name || '', color: tag?.color || 'blue', kind: tag?.kind || 'other', remind: (tag?.remind_days || []).join(', ') });
+  const [v, set] = useState({ name: tag?.name || '', color: tag?.color || 'blue', kind: tag?.kind || 'other', remind: (tag?.remind_days || []).join(', '), groupable: !!tag?.groupable });
   const save = async () => {
-    const r = await act(official ? 'tag.save' : 'mytag.save', { id: tag?.id, name: v.name, color: v.color, kind: v.kind, remind_days: v.remind.split(/[^0-9]+/).filter(Boolean).map(Number) }, { ok: 'Tag saved' });
+    const r = await act(official ? 'tag.save' : 'mytag.save', { id: tag?.id, name: v.name, color: v.color, kind: v.kind, groupable: v.groupable, remind_days: v.remind.split(/[^0-9]+/).filter(Boolean).map(Number) }, { ok: 'Tag saved' });
     if (r) onSaved(r.id);
   };
   const kinds = [['other', 'Anything else'], ['exam', 'Exam: plan study time before it'], ['deadline', 'Deadline: plan work time before it']];
@@ -301,6 +319,7 @@ export function TagDialog({ tag, official, onClose, onSaved }) {
         <Field label="Colour" wide group><ColorPick value={v.color} onChange={(color) => set({ ...v, color })} /></Field>
         <Field label="Treat it as" wide tip="Decides what the study planner and the notes do with it."><Select value={v.kind} onChange={(kind) => set({ ...v, kind })} options={kinds} /></Field>
         <Field label="Remind this many days before" wide tip="Separate days with commas. Leave it empty for no reminders."><Input value={v.remind} onChange={(remind) => set({ ...v, remind })} placeholder="e.g. 7, 3, 1" /></Field>
+        {official && <div className="field wide"><Check2 checked={v.groupable} onChange={(groupable) => set({ ...v, groupable })}>Can be group work (the CR picks single or group)</Check2></div>}
       </div>
       <p><Tag tag={{ color: v.color, name: v.name || 'Preview' }} /></p>
     </Dialog>

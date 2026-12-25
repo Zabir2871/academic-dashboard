@@ -1,21 +1,15 @@
 'use client';
 // CR dashboard. The SuperUser opens the same screen for any semester.
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Megaphone, Plus, Trash2 } from 'lucide-react';
-import { rpc, useApp, useWorld } from './store.jsx';
-import { Area, Btn, Dialog, DoBtn, Empty, Field, Input, Page, Section, Select, Tabs, cx, useAsk } from './ui.jsx';
+import { go, useApp, useManage, useWorld } from './store.jsx';
+import { Btn, DoBtn, Empty, EventName, Field, Input, Page, Section, Select, Tabs, cx, useAsk } from './ui.jsx';
 import { DAYS, addDays, niceDate, overlaps, startOfWeek, toMin, toTime } from '../shared/schedule.js';
 import { Agenda, Board, WeekGrid } from './Routine.jsx';
 import { ItemDialog, ItemForm, TopicRow } from './Item.jsx';
 import { CoursePage } from './Courses.jsx';
-
-export function useManage(semId) {
-  const { say } = useApp();
-  const [m, set] = useState(null);
-  const load = useCallback(async () => { if (!semId) return; try { set((await rpc('manage.load', { semester_id: semId })).result.manage); } catch (e) { say(e.message, true); } }, [semId, say]);
-  useEffect(() => { set(null); load(); }, [load]);
-  return [m, load];
-}
+import { AnnounceDialog } from './Files.jsx';
+import { GroupDesk } from './Groups.jsx';
 
 export default function Cr({ tab = 'today' }) {
   const { data, t } = useApp();
@@ -38,16 +32,18 @@ function Desk({ m, reload, tab }) {
   const [course, setCourse] = useState(null);
   const saved = async () => { setAdd(null); await reload(); };
   const past = w.occ(addDays(today, -14), today).filter((o) => o.tag?.kind === 'class' && !o.cancelled && !w.logs.get(o.key)).reverse();
-  const tabs = [['today', 'Overview'], ['week', 'Weekly routine'], ['exams', 'Exams and deadlines'], ['courses', 'Syllabus and books'], ['topics', 'Topics taught', past.length], ['off', 'Days off']];
+  const tabs = [['today', 'Overview'], ['week', 'Weekly routine'], ['exams', 'Exams and deadlines'], ['courses', 'Syllabus and books'], ['topics', 'Topics taught', past.length], ['groups', t('groups.title')], ['off', 'Dates']];
   const set = (v) => { location.hash = `#/cr/${v}`; };
-  const quick = (name) => { const g = data.tags.find((x) => !x.owner_id && x.name === name); if (g) setAdd({ preset: { tag_id: g.id, repeat: 'once' } }); };
+  const quick = (name) => { const g = data.tags.find((x) => !x.owner_id && x.name === name); if (g) setAdd({ preset: { tag_id: g.id, repeat: 'once', ...(name.toLowerCase() === 'viva' ? { all_courses: true, ...(sem?.finals_from >= today ? { date: sem.finals_from } : {}) } : {}) } }); };
+  const sem = data.semesters.find((s) => s.id === m.semester_id);
   if (course) return <CoursePage id={course} src={m} reload={reload} onBack={() => setCourse(null)} />;
   return (
     <>
       <div className="desk-actions">
         <Btn kind="primary" icon={Plus} onClick={() => setAdd({})}>Add to routine</Btn>
-        {data.tags.filter((x) => !x.owner_id && (x.kind === 'exam' || x.kind === 'deadline')).slice(0, 6).map((g) => <button type="button" key={g.id} className={cx('tag big', 'c-' + g.color)} onClick={() => quick(g.name)}><Plus size={13} aria-hidden />{g.name}</button>)}
-        <Btn icon={Megaphone} onClick={() => setNotice(true)}>Send a notice</Btn>
+        {data.tags.filter((x) => !x.owner_id && (x.kind === 'exam' || x.kind === 'deadline')).map((g) => <button type="button" key={g.id} className={cx('tag big', 'c-' + g.color)} onClick={() => quick(g.name)}><Plus size={13} aria-hidden />{g.name}{g.name.toLowerCase() === 'viva' && ' for all courses'}</button>)}
+        <Btn icon={Megaphone} onClick={() => setNotice(true)}>Announcement</Btn>
+        <Btn onClick={() => go('announcements')}>See all</Btn>
       </div>
       <Tabs value={tab} onChange={set} options={tabs} label="CR dashboard sections" />
       {tab === 'today' && <Overview m={m} w={w} onOpen={setOpen} past={past} onTopics={() => set('topics')} />}
@@ -55,10 +51,11 @@ function Desk({ m, reload, tab }) {
       {tab === 'exams' && <Board w={w} onOpen={setOpen} />}
       {tab === 'courses' && <div className="courses">{!m.courses.length && <Empty>The SuperUser has not added courses to this semester yet.</Empty>}{m.courses.map((c) => { const ch = m.chapters.filter((x) => x.course_id === c.id).length; const b = m.books.filter((x) => x.course_id === c.id).length; return <button type="button" key={c.id} className={cx('course', 'c-' + c.color)} onClick={() => setCourse(c.id)}><span className="spine"><b>{w.short(c)}</b></span><span className="course-body"><small>{c.code}</small><b>{c.title}</b><span className="muted">{c.instructor || 'Instructor not added'}</span><span className="course-facts"><span className={ch ? '' : 'hot'}>{ch ? `${ch} chapters` : 'No syllabus'}</span><span className={b ? '' : 'hot'}>{b ? `${b} ${b === 1 ? 'book' : 'books'}` : 'No books'}</span></span></span></button>; })}</div>}
       {tab === 'topics' && <Topics w={w} list={past} act={act} reload={reload} />}
-      {tab === 'off' && <Off m={m} act={act} reload={reload} />}
+      {tab === 'groups' && <GroupDesk m={m} />}
+      {tab === 'off' && <><Finals key={m.semester_id} sem={sem} act={act} /><Section title="Days off"><Off m={m} act={act} reload={reload} /></Section></>}
       {open && <ItemDialog id={open.item_id} date={open.orig_date} src={m} reload={reload} onClose={() => setOpen(null)} />}
       {add && <ItemForm semesterId={m.semester_id} src={m} date={add.date} preset={add.preset} onClose={() => setAdd(null)} onSaved={saved} />}
-      {notice && <Notice m={m} onClose={() => setNotice(false)} />}
+      {notice && <AnnounceDialog a={{ semester_id: m.semester_id }} courses={m.courses} onClose={() => setNotice(false)} />}
     </>
   );
 }
@@ -82,7 +79,7 @@ function Overview({ m, w, onOpen, past, onTopics }) {
       <div><Section title="Next 7 days" tip="Open a class to move or cancel it for that day."><Agenda w={w} from={today} to={addDays(today, 6)} onOpen={onOpen} /></Section></div>
       <aside>
         <Section title="Needs attention">{todo.length ? <ul className="attention">{todo.map((x) => <li key={x.k} className={x.bad ? 'bad' : ''}>{x.go ? <button type="button" className="linkish" onClick={x.go}>{x.text}</button> : x.text}</li>)}</ul> : <Empty>All in order. No clashes, and nothing is missing.</Empty>}</Section>
-        <Section title="Exams and deadlines, 14 days"><div className="list">{soon.filter(w.isTask).map((o) => <button type="button" key={o.key} className="up" onClick={() => onOpen(o)}><span className="up-body"><span>{w.name(o)}</span><small>{niceDate(o.date)}, {w.clock(o.start) || 'any time'}</small></span></button>)}{!soon.some(w.isTask) && <Empty>None are set.</Empty>}</div></Section>
+        <Section title="Exams and deadlines, 14 days"><div className="list">{soon.filter(w.isTask).map((o) => <button type="button" key={o.key} className={cx('up', 'c-' + w.colour(o))} onClick={() => onOpen(o)}><span className="up-body"><span><EventName o={o} w={w} /></span><small>{niceDate(o.date)}, {w.clock(o.start) || 'any time'}</small></span></button>)}{!soon.some(w.isTask) && <Empty>None are set.</Empty>}</div></Section>
         <p className="muted small">{m.students} {m.students === 1 ? 'person sees' : 'people see'} this routine.</p>
       </aside>
     </div>
@@ -108,6 +105,15 @@ function Topics({ w, list, act, reload }) {
   if (!list.length) return <Empty>Every class in the last 14 days has a topic.</Empty>;
   return <div className="topics">{list.slice(0, 20).map((o) => <section key={o.key}><h3>{w.name(o, true)} <span className="muted">{niceDate(o.date)}, {w.clock(o.start)}</span></h3><TopicRow o={o} w={w} edit save={async (p) => { if (await act('log.save', { item_id: o.item_id, date: o.orig_date, ...p }, { ok: 'Topic saved' })) await reload(); }} /></section>)}</div>;
 }
+function Finals({ sem, act }) {
+  const [v, set] = useState({ finals_from: sem?.finals_from || '', finals_until: sem?.finals_until || '' });
+  return (
+    <Section title="Finals week" tip="The one viva for all courses goes in this week, and the dashboard marks its days.">
+      <div className="narrow"><div className="form"><Field label="First day"><Input type="date" value={v.finals_from} onChange={(finals_from) => set({ ...v, finals_from })} /></Field><Field label="Last day"><Input type="date" value={v.finals_until} onChange={(finals_until) => set({ ...v, finals_until })} /></Field></div>
+        <DoBtn kind="primary" run={() => act('finals.save', { semester_id: sem.id, ...v }, { ok: 'Finals week saved' })}>Save finals week</DoBtn></div>
+    </Section>
+  );
+}
 function Off({ m, act, reload }) {
   const [v, set] = useState({ title: '', from_date: '', until_date: '' });
   const [ask, setAsk] = useAsk();
@@ -123,19 +129,6 @@ function Off({ m, act, reload }) {
       <ul className="offs">{m.holidays.map((h) => <li key={h.id}><b>{h.title}</b><span>{niceDate(h.from_date, { year: true })}{h.until_date && h.until_date !== h.from_date && ` to ${niceDate(h.until_date, { year: true })}`}{h.semester_id === null && ', whole university'}</span>{(h.semester_id !== null || data.me.role === 'super') && <Btn icon={Trash2} tip="Delete" onClick={() => setAsk({ title: `Delete ${h.title}?`, body: 'The weekly classes come back on those days.', yes: 'Delete', onYes: async () => { await act('holiday.delete', { id: h.id }); await reload(); } })} />}</li>)}</ul>
       {ask}
     </div>
-  );
-}
-function Notice({ m, onClose }) {
-  const { act, say } = useApp();
-  const [v, set] = useState({ title: '', body: '', course_id: null });
-  return (
-    <Dialog title="Send a notice" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><DoBtn kind="primary" icon={Megaphone} run={async () => { const r = await act('notice.send', { ...v, semester_id: m.semester_id }); if (r) { say(`Sent to ${r.sent} ${r.sent === 1 ? 'person' : 'people'}`); onClose(); } }}>Send notice</DoBtn></>}>
-      <div className="form">
-        <Field k="form.notice.title" wide need><Input value={v.title} onChange={(title) => set({ ...v, title })} maxLength={120} /></Field>
-        <Field k="form.notice.body" wide><Area value={v.body} onChange={(body) => set({ ...v, body })} /></Field>
-        <Field k="form.notice.course_id" wide><Select empty value={v.course_id} onChange={(course_id) => set({ ...v, course_id })} options={m.courses.map((c) => [c.id, `Only ${c.title}`])} /></Field>
-      </div>
-    </Dialog>
   );
 }
 export { DAYS };

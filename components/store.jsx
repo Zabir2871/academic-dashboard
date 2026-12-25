@@ -131,21 +131,43 @@ export function useWorld(src) {
       if (!cache.has(k)) cache.set(k, expand(input, from, to).map((o) => ({ ...o, tag: tag.get(o.tag_id), course: course.get(o.course_id) })));
       return cache.get(k);
     };
+    const group = byId(data.groups);
     const short = (c) => (c ? c.short || c.code || c.title : '');
     const name = (o, long = false) => {
       const c = o.course;
+      const it = o.item || o;
+      if (it.all_courses) return o.title || `${o.tag?.name || 'Exam'} for all courses`;
       if (!c) return o.title || o.tag?.name || 'Untitled';
       if (o.tag?.kind === 'class' && !o.title) return long ? c.title : short(c);
       const what = o.title || o.tag?.name || '';
       return what.toLowerCase().startsWith(short(c).toLowerCase()) ? what : `${short(c)} ${what}`;
     };
+    /** The course and the rest of the name apart, so the course can be drawn on its own colour. */
+    const parts = (o, long = false) => {
+      const c = o.course;
+      if (!c || o.item?.all_courses) return { c: null, text: name(o, long) };
+      if (o.tag?.kind === 'class' && !o.title) return { c, text: long ? c.title : '' };
+      const what = o.title || o.tag?.name || '';
+      return { c, text: what.toLowerCase().startsWith(short(c).toLowerCase() + ' ') ? what.slice(short(c).length + 1) : what };
+    };
     return {
-      src: w, tag, course, chapter, item, logs, notes, results, occ, name, short,
-      colour: (o) => (o.tag?.kind === 'class' && o.course ? o.course.color : o.tag?.color || 'grey'),
+      src: w, tag, course, chapter, item, group, logs, notes, results, occ, name, parts, short,
+      colour: (o) => o.course?.color || o.tag?.color || 'grey',
       clock: (x) => clock(x, h24), span: (a, b) => span(a, b, h24),
       isTask: (o) => o.tag?.kind === 'exam' || o.tag?.kind === 'deadline',
       done: (o) => !!results.get(o.key)?.done,
     };
   }, [w, data, h24]);
 }
-export const canManage = (me, sem) => me.role === 'super' || (me.role === 'cr' && me.cr_semesters.includes(sem));
+/** CR mode off: a CR or the SuperUser sees the app the way a student does. */
+export const crMode = (me) => me.role !== 'student' && me.prefs.cr_mode !== false;
+export const canManage = (me, sem) => crMode(me) && (me.role === 'super' || me.cr_semesters.includes(sem));
+
+/** Everything of one semester, for the CR dashboard and for browsing courses. */
+export function useManage(semId) {
+  const { say } = useApp();
+  const [m, set] = useState(null);
+  const load = useCallback(async () => { if (!semId) return; try { set((await rpc('manage.load', { semester_id: semId })).result.manage); } catch (e) { say(e.message, true); } }, [semId, say]);
+  useEffect(() => { set(null); load(); }, [load]);
+  return [m, load];
+}

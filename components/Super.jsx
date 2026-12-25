@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Database, Download, Lock, Pencil, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { go, rpc, useApp } from './store.jsx';
-import { Area, Btn, Check2, ColorPick, CustomFields, DayPick, Dialog, DoBtn, Empty, Field, Input, Page, Section, Seg, Select, Switch, Tabs, Tag, cx, useAsk } from './ui.jsx';
+import { Area, Btn, Check2, ColorPick, Course, CustomFields, DayPick, Dialog, DoBtn, Empty, Field, Input, Page, Section, Seg, Select, Switch, Tabs, Tag, cx, useAsk } from './ui.jsx';
 import { DEFAULT_TEXTS, FIXED_FIELDS, FORM_FIELDS, TEXT_GROUPS } from '../shared/texts.js';
 import { DAYS, niceDate } from '../shared/schedule.js';
+import { STUDY_TYPES } from '../shared/planner.js';
 import { FormDialog } from './Settings.jsx';
 import { TagDialog } from './Item.jsx';
 
@@ -126,6 +127,7 @@ function SemesterDialog({ x, run, onClose, setAsk }) {
       <div className="form">
         <Field label="Name" wide><Input value={v.title} onChange={up('title')} /></Field>
         <Field label="First day" tip="Weekly classes start from this day."><Input type="date" value={v.start_date} onChange={up('start_date')} /></Field><Field label="Last day" tip="Weekly classes stop after this day."><Input type="date" value={v.end_date} onChange={up('end_date')} /></Field>
+        <Field label="Finals week from" tip="The one viva for all courses goes in this week."><Input type="date" value={v.finals_from} onChange={up('finals_from')} /></Field><Field label="Finals week until"><Input type="date" value={v.finals_until} onChange={up('finals_until')} /></Field>
       </div>
       <div className="form three">{[['core_count', 'Core courses', 'Given to everyone.'], ['major_count', 'Major courses', 'How many each student picks from their major.'], ['minor_count', 'Minor courses', 'How many each student picks from their minor.']].map(([k, l, tip]) => <Field key={k} label={l} tip={tip}><Input type="number" min={0} max={20} value={v[k]} onChange={up(k)} /></Field>)}</div>
       <Switch checked={v.is_open} onChange={up('is_open')}>Students can join this semester</Switch>
@@ -142,11 +144,11 @@ function CoursesAdmin({ s, run }) {
   const x = data.semesters.find((y) => y.id === sem);
   const list = s.courses.filter((c) => c.semester_id === sem);
   const core = list.filter((c) => c.kind === 'core');
-  const row = (c) => <tr key={c.id} className={'c-' + c.color}><td><i className="dot" /> <b>{c.title}</b> <span className="muted">{c.code}</span>{c.sample && <span className="state amber">Sample</span>}</td><td>{c.instructor || <span className="muted">Not added</span>}</td><td>{KIND[c.kind]}{c.kind !== 'core' && `, picked by ${c.picked}`}</td><td>{c.entries} in routine</td><td><Btn icon={Pencil} tip="Edit course" onClick={() => setEdit(c)} /><Btn icon={Trash2} tip="Delete course" onClick={() => setAsk({ title: `Delete ${c.title}?`, body: `This also deletes its syllabus, books, ${c.entries} routine entries and every note students wrote for it. It cannot be undone.`, yes: 'Delete course', onYes: () => run('course.delete', { id: c.id }, 'Course deleted') })} /></td></tr>;
+  const row = (c) => <tr key={c.id} className={'c-' + c.color}><td><Course c={c} /> <b>{c.title}</b> <span className="muted">{c.code}</span>{c.sample && <span className="state amber">Sample</span>}</td><td>{c.instructor || <span className="muted">Not added</span>}</td><td>{KIND[c.kind]}{c.kind !== 'core' && `, picked by ${c.picked}`}</td><td>{c.entries} in routine</td><td><Btn icon={Pencil} tip="Edit course" onClick={() => setEdit(c)} /><Btn icon={Trash2} tip="Delete course" onClick={() => setAsk({ title: `Delete ${c.title}?`, body: `This also deletes its syllabus, books, ${c.entries} routine entries and every note students wrote for it. It cannot be undone.`, yes: 'Delete course', onYes: () => run('course.delete', { id: c.id }, 'Course deleted') })} /></td></tr>;
   const T = ({ rows }) => <div className="tablewrap"><table className="cards-sm"><thead><tr><th>Course</th><th>Instructor</th><th>Type</th><th>Routine</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{rows.map(row)}</tbody></table></div>;
   return (
     <>
-      <div className="bar"><Select aria-label="Semester" value={sem} onChange={setSem} options={data.semesters.map((y) => [y.id, `${y.title} (${s.courses.filter((c) => c.semester_id === y.id).length})`])} /><Btn kind="primary" icon={Plus} onClick={() => setEdit({ semester_id: sem, kind: 'core', color: ['green', 'blue', 'orange', 'purple', 'pink', 'teal', 'brown', 'red'][list.length % 8] })}>Add a course</Btn></div>
+      <div className="bar"><Select aria-label="Semester" value={sem} onChange={setSem} options={data.semesters.map((y) => [y.id, `${y.title} (${s.courses.filter((c) => c.semester_id === y.id).length})`])} /><Btn kind="primary" icon={Plus} onClick={() => setEdit({ semester_id: sem, kind: 'core', color: ['green', 'blue', 'orange', 'violet', 'rose', 'teal', 'amber', 'indigo', 'lime', 'magenta', 'cyan', 'brown'][list.length % 12] })}>Add a course</Btn></div>
       <Section title="Core courses" tip="Every student of the semester gets these.">{core.length !== x?.core_count && <p className="warn">{x?.title} should have {x?.core_count} core courses. It has {core.length}.</p>}{core.length ? <T rows={core} /> : <Empty>No core courses yet.</Empty>}</Section>
       {(x?.major_count > 0 || x?.minor_count > 0 || list.length > core.length) && <Section title="Major and minor courses" tip={`Each student picks ${x?.major_count} major and ${x?.minor_count} minor.`}>{data.tracks.filter((t) => list.some((c) => c.track_id === t.id)).map((t) => <div key={t.id}><h3>{t.name}</h3><T rows={list.filter((c) => c.track_id === t.id)} /></div>)}{list.length === core.length && <Empty>No major or minor courses yet. Add a course and choose its type.</Empty>}</Section>}
       {edit && <CourseDialog c={edit} run={run} onClose={() => setEdit(null)} />}
@@ -167,6 +169,7 @@ function CourseDialog({ c, run, onClose }) {
         <Field k="form.course.semester_id"><Select value={v.semester_id} onChange={up('semester_id')} options={data.semesters.map((s) => [s.id, s.title])} /></Field>
         <Field k="form.course.kind"><Select value={v.kind} onChange={up('kind')} options={Object.entries(KIND)} /></Field>
         {v.kind !== 'core' && <Field k="form.course.track_id" need wide><Select value={v.track_id} onChange={up('track_id')} empty="Choose a subject area" options={data.tracks.map((t) => [t.id, t.name])} /></Field>}
+        <Field k="form.course.study_type" wide group><Seg value={v.study_type || 'theory'} onChange={up('study_type')} options={STUDY_TYPES} /></Field>
         <Field k="form.course.color" wide group><ColorPick value={v.color} onChange={up('color')} /></Field>
         {T('instructor')}{T('instructor_contact')}{T('credit')}{T('room')}{T('link', true)}{T('marking', true)}{T('description', true)}
         <CustomFields form="course" value={v.custom} onChange={up('custom')} />
@@ -185,7 +188,7 @@ function Tags({ run }) {
   return (
     <>
       <div className="bar"><Btn kind="primary" icon={Plus} onClick={() => setEdit({})}>New tag</Btn></div>
-      <div className="tablewrap"><table className="cards-sm"><thead><tr><th>Tag</th><th>Treated as</th><th>Reminders</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{list.map((x, i) => <tr key={x.id}><td><Tag tag={x} /></td><td>{K[x.kind]}</td><td>{x.remind_days.length ? `${[...x.remind_days].sort((a, b) => b - a).join(', ')} days before` : <span className="muted">None</span>}</td><td><Btn icon={ChevronUp} tip="Move up" disabled={!i} onClick={() => move(i, -1)} /><Btn icon={ChevronDown} tip="Move down" disabled={i === list.length - 1} onClick={() => move(i, 1)} /><Btn icon={Pencil} tip="Edit tag" onClick={() => setEdit(x)} /><Btn icon={Trash2} tip="Delete tag" onClick={() => setAsk({ title: `Delete ${x.name}?`, body: 'A tag that is in use cannot be deleted.', yes: 'Delete tag', onYes: () => run('tag.delete', { id: x.id }) })} /></td></tr>)}</tbody></table></div>
+      <div className="tablewrap"><table className="cards-sm"><thead><tr><th>Tag</th><th>Treated as</th><th>Reminders</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{list.map((x, i) => <tr key={x.id}><td><Tag tag={x} /></td><td>{K[x.kind]}{x.groupable && ', can be group work'}</td><td>{x.remind_days.length ? `${[...x.remind_days].sort((a, b) => b - a).join(', ')} days before` : <span className="muted">None</span>}</td><td><Btn icon={ChevronUp} tip="Move up" disabled={!i} onClick={() => move(i, -1)} /><Btn icon={ChevronDown} tip="Move down" disabled={i === list.length - 1} onClick={() => move(i, 1)} /><Btn icon={Pencil} tip="Edit tag" onClick={() => setEdit(x)} /><Btn icon={Trash2} tip="Delete tag" onClick={() => setAsk({ title: `Delete ${x.name}?`, body: 'A tag that is in use cannot be deleted.', yes: 'Delete tag', onYes: () => run('tag.delete', { id: x.id }) })} /></td></tr>)}</tbody></table></div>
       {edit && <TagDialog official tag={edit.id ? edit : null} onClose={() => setEdit(null)} onSaved={() => setEdit(null)} />}
       {ask}
     </>

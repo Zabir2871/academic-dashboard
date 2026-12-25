@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { expand, lanes, addDays, weekdayOf, nowIn, span } from '../shared/schedule.js';
-import { buildPlan, DEFAULT_STUDY } from '../shared/planner.js';
+import { buildPlan, carryShare, DEFAULT_STUDY, partsOf, splitTime, spread } from '../shared/planner.js';
 import { makeIcs, googleUrl } from '../shared/calendar.js';
 
 // 2026-12-27 is a Sunday
@@ -74,6 +74,50 @@ test('plan: a plan for one exam replaces the general countdown for it', () => {
   const own = { id: 'e2', type: 'before', on: true, minutes: 30, lead: 6, item_id: 2, tags: 'exam' };
   const day = run({}, { rules: [...DEFAULT_STUDY.rules, own] }).sessions.filter((s) => s.date === '2026-12-28' && s.kind === 'exam');
   assert.deepEqual(day.map((s) => s.rule_key.split(':')[0]), ['e2']);
+});
+const viva = { id: 30, repeat: 'once', date: '2027-01-02', tag_id: 2, all_courses: true, course_id: null, semester_id: 3, title: 'Viva' };
+const only = (lead, minutes = 60) => ({ cap: 600, windows: [{ days: [0, 1, 2, 3, 4, 5, 6], start: '08:00', end: '22:00' }], rules: [{ id: 'b', type: 'before', on: true, minutes, lead, tags: 'exam' }] });
+test('plan: every chapter of an exam is spread over the days, the eve is revision', () => {
+  const ch = Array.from({ length: 7 }, (_, i) => ({ id: 100 + i, course_id: 1, title: 'Ch ' + (i + 1) }));
+  const e = { ...exam, chapter_ids: ch.map((c) => c.id), syllabus: 'Class notes\nCase study' };
+  const { sessions } = run({ occurrences: tagged(expand({ items: [e] }, '2026-12-27', '2027-03-01')), chapters: ch }, only(4));
+  const got = sessions.flatMap((s) => s.topics.map((t) => t.title));
+  assert.deepEqual([...new Set(got)].sort(), [...ch.map((c) => c.title), 'Case study', 'Class notes'].sort());
+  assert.ok(sessions.filter((s) => s.date === '2026-12-30').every((s) => /revise everything/.test(s.title)));
+  assert.ok(['2026-12-27', '2026-12-28', '2026-12-29'].every((d) => sessions.some((s) => s.date === d && s.topics.length === 3 || s.topics.length)));
+});
+test('plan: chapters already done leave the plan, missed ones move to later days', () => {
+  const ch = Array.from({ length: 3 }, (_, i) => ({ id: 100 + i, course_id: 1, title: 'Ch ' + (i + 1) }));
+  const occ = tagged(expand({ items: [{ ...exam, chapter_ids: [100, 101, 102] }] }, '2026-12-27', '2027-03-01'));
+  const day2 = { today: '2026-12-28', occurrences: occ, chapters: ch };
+  const done = run({ ...day2, finished: [{ done: true, item_id: 2, topics: [{ id: 100 }] }] }, only(4)).sessions.flatMap((s) => s.topics.map((t) => t.id));
+  assert.deepEqual([...new Set(done)].sort(), [101, 102]);
+  const missedIt = run(day2, only(4)).sessions.flatMap((s) => s.topics.map((t) => t.id));
+  assert.deepEqual([...new Set(missedIt)].sort(), [100, 101, 102]);
+});
+test('plan: one viva for all courses covers every course', () => {
+  const { sessions } = run({ occurrences: tagged(expand({ items: [viva] }, '2026-12-27', '2027-03-01')) }, only(6));
+  assert.deepEqual([...new Set(sessions.flatMap((s) => s.topics.map((t) => t.course_id)))].sort(), [1, 2]);
+});
+test('plan: reading and math split by the kind of course', () => {
+  assert.deepEqual(splitTime(50, 'both', 40), { read_min: 20, math_min: 30 });
+  assert.deepEqual(splitTime(50, 'math'), { read_min: 0, math_min: 50 });
+  assert.deepEqual(splitTime(50), { read_min: 50, math_min: 0 });
+  const { sessions } = run({ courses: [{ id: 1, short: 'FIN', my_type: 'both', read_share: 50 }] });
+  for (const s of sessions) assert.equal(s.read_min + s.math_min, partsOf(s).reduce((n, p) => n + p.min, 0));
+  assert.ok(sessions.some((s) => s.read_min && s.math_min));
+});
+test('plan: missed time is added to the next days, most on the first', () => {
+  assert.deepEqual(carryShare(60, 3), [30, 20, 10]);
+  assert.equal(carryShare(35, 4).reduce((a, b) => a + b), 35);
+  const { sessions } = run({ carries: [{ minutes: 60, days: 3, from_date: '2026-12-27', course_id: 1, title: 'FIN: Risk' }] });
+  const m = sessions.filter((s) => s.carry);
+  assert.ok(m.length >= 3 && m.every((s) => s.title === 'Catch up: FIN: Risk'));
+  assert.equal(run({ carries: [{ minutes: 60, days: 3, from_date: '2026-12-31', item_id: 2, item_date: '2026-12-31', course_id: 1, title: 'x' }] }).sessions.filter((s) => s.carry).length, 0, 'nothing after the exam');
+});
+test('spread shares lists evenly', () => {
+  assert.deepEqual(spread([1, 2, 3, 4, 5], 3).flat(), [1, 2, 3, 4, 5]);
+  assert.deepEqual(spread(['a', 'b'], 4), [['a'], ['a'], ['b'], ['b']]);
 });
 test('entries at the same time are laid side by side', () => {
   const l = lanes([{ a: 540, b: 630 }, { a: 540, b: 630 }, { a: 570, b: 600 }, { a: 700, b: 760 }]);

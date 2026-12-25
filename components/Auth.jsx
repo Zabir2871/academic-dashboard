@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Share, SquarePlus, EllipsisVertical } from 'lucide-react';
 import { rpc, store, useApp } from './store.jsx';
-import { Btn, DoBtn, Empty, Field, Input, Select, cx } from './ui.jsx';
+import { Btn, Course, DoBtn, Empty, Field, Input, Select, cx } from './ui.jsx';
 import { RulesDialog } from './Study.jsx';
 import { DEFAULT_STUDY } from '../shared/planner.js';
 
@@ -133,7 +133,7 @@ export function Enroll({ onDone, first }) {
       <div className="sems" role="group" aria-label="Semester">{data.semesters.map((s) => <button type="button" key={s.id} aria-pressed={s.id === sem?.id} disabled={!s.is_open && s.id !== me.semester_id && me.role !== 'super'} data-tip={s.is_open ? undefined : 'Not open yet'} onClick={() => setSem(s)}><b>{s.number}</b><span>{s.title}</span></button>)}</div>
       {sem && !courses && <p className="muted">Loading courses</p>}
       {sem && courses && <>
-        <section className="pick"><h2>Core courses</h2><p className="muted small">{t('enroll.core')}</p>{core.length ? <ul className="corelist">{core.map((c) => <li key={c.id} className={'c-' + c.color}><small>{c.code}</small> {c.title}</li>)}</ul> : <Empty>No core courses are in this semester yet. You can still join, and they will appear when the SuperUser adds them.</Empty>}</section>
+        <section className="pick"><h2>Core courses</h2><p className="muted small">{t('enroll.core')}</p>{core.length ? <ul className="corelist">{core.map((c) => <li key={c.id} className={'c-' + c.color}><Course c={c} /> {c.title}</li>)}</ul> : <Empty>No core courses are in this semester yet. You can still join, and they will appear when the SuperUser adds them.</Empty>}</section>
         {split && <div className="two">{!!sem.major_count && part('major', major, setMajor, sem.major_count, minor, 'major')}{!!sem.minor_count && part('minor', minor, setMinor, sem.minor_count, major, 'minor')}</div>}
         <div className="gate-actions"><DoBtn kind="primary big" disabled={!ok} run={save}>{first ? 'See my routine' : 'Save my semester'}</DoBtn></div>
       </>}

@@ -54,13 +54,14 @@ export default function Settings() {
           <p><b>{me.name}</b><br /><span className="muted">Class ID {me.class_id}{me.role === 'cr' && ', CR'}{me.role === 'super' && ', SuperUser'}</span></p>
           <div className="row-actions"><Btn icon={Pencil} onClick={() => setDlg('name')}>Edit name</Btn><Btn onClick={() => setDlg('pw')}>Change password</Btn><DoBtn icon={LogOut} run={out}>Sign out</DoBtn></div>
         </section>
+        {me.role !== 'student' && <section><h2>{me.role === 'cr' ? 'CR mode' : 'SuperUser mode'}</h2><Switch checked={me.prefs.cr_mode !== false} onChange={(cr_mode) => pref({ cr_mode })}>{me.role === 'cr' ? 'Show the CR dashboard and editing buttons' : 'Show the dashboards and editing buttons'}</Switch><p className="muted small">Turn it off to use the app as a student, with only your own courses and study plan.</p></section>}
         <section><h2>Semester and courses</h2>
           <p>{sem ? sem.title : 'Not chosen yet'}{!!data.courses.length && <><br /><span className="muted">{data.courses.map((c) => c.short || c.title).join(', ')}</span></>}</p>
           <Btn onClick={() => setDlg('enroll')}>Change semester, major or minor</Btn>
         </section>
         <section><h2>Reminders on this device</h2>
           {!push.supported ? <p className="muted">{i.ios && !i.standalone ? 'On an iPhone or iPad, first add the app to your Home Screen, then open it from there and turn reminders on.' : 'This browser cannot show notifications.'}</p> : <>
-            <p className="muted">Class changes arrive right away. Exam reminders come with the morning and evening summary.</p>
+            <p className="muted">Class changes arrive right away. Exam reminders and your study plan come with the morning and evening summary. While the app is open, study sessions also ring when they start.</p>
             {push.on ? <div className="row-actions"><DoBtn run={push.disable}>Turn off</DoBtn><DoBtn run={() => act('push.test', {}, { ok: 'Test sent' })}>Send a test</DoBtn></div> : <DoBtn kind="primary" icon={Bell} run={push.enable}>Turn on reminders</DoBtn>}
           </>}
           <Switch checked={me.prefs.morning !== false} onChange={(morning) => pref({ morning })} tip="Sent between 7 and 8 in the morning, on days with classes.">Today's classes every morning</Switch>

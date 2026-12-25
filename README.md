@@ -33,11 +33,18 @@ If the app says "Connect a database", step 4 or 5 is not finished.
 | Own routine, tags, notes, to-dos, pages, study plan | yes | yes | yes |
 | Official routine, exams, syllabus, books, topics, days off, notices | see | change, for their semester | change, everywhere |
 | Courses, semesters, majors and minors, tags, people, CRs | no | no | yes |
+| Groups, chat, private file links, study journal | yes | yes | yes |
+| Shared course files, announcements, finals week, group numbers | see | change, for their semester | change, everywhere |
 | Dialog fields, labels, example lines, tooltips, database | no | no | yes |
 
 ## Good to know
 
 - **Reminders.** Class changes and new exams are sent at once. The daily summaries go out between 7 and 8 in the morning and between 7 and 8 in the evening, Dhaka time. Vercel's free plan does not allow exact times. Each person turns reminders on in Settings. On an iPhone the app has to be on the Home Screen first.
+- **Study reminders on the minute.** Study sessions ring on time while the app is open. To ring with the app closed too, ask a free service such as cron-job.org to open `https://YOUR-APP.vercel.app/api/cron?job=now` every 10 minutes between 4 pm and midnight. Each session is announced once. (If you set `CRON_SECRET`, add the header `Authorization: Bearer YOUR-SECRET`.)
+- **Chat.** Messages are stored on each person's device, in the browser or installed app they use. A message waits on the server only until the other person's device has it, and never longer than the group's limit (30 days for private chats). So a new phone starts with an empty chat, and with two devices a message arrives on the one that opens first. Messages are not end-to-end encrypted: someone who can run SQL on the database could read a message that is still waiting. The Database screen and backups leave them out.
+- **Google Drive files.** Set sharing to "Anyone with the link" in Drive, or others see Google's request page.
+- **Free plan use.** An open chat asks the server for news every few seconds. For one or two classes that fits the free plans; watch the usage pages of Vercel and Neon if the whole department joins.
+- **Updating.** Upload the new files to GitHub. The database upgrades itself the first time the app opens, and nothing you entered is lost. Download a backup first anyway.
 - **Other time zones.** The two times are in `vercel.json`, in UTC.
 - **Passwords.** The app has no email, so the SuperUser sets a new password for people who forget theirs. If the SuperUser forgets, use *Forgot your password?* with the setup key.
 - **Class ID.** Anyone who can sign up can type any class ID. The join code keeps strangers out, and the SuperUser can correct or remove an account.

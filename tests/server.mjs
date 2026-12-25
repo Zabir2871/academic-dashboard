@@ -48,7 +48,7 @@ await good(S('sample.load'), 'sample');
 let s = await S.boot();
 const sem = (k) => s.semesters.find((x) => x.number === k);
 assert.deepEqual(s.semesters.map((x) => x.core_count + x.major_count + x.minor_count), [5, 5, 6, 6, 6, 6, 6, 6]);
-assert.deepEqual(s.tags.filter((t) => !t.owner_id).map((t) => t.name), ['Class', 'CT', 'Quiz', 'Mid', 'Presentation', 'Assignment', 'Term Paper', 'Final', 'Viva']);
+assert.deepEqual(s.tags.filter((t) => !t.owner_id).map((t) => t.name), ['Class', 'CT', 'Quiz', 'Mid', 'Presentation', 'Assignment', 'Term Paper', 'Final', 'Viva', 'Group']);
 await good(A('enroll.save', { semester_id: sem(3).id }), 'A joins 3');
 await good(C('enroll.save', { semester_id: sem(3).id }), 'C joins 3');
 let a = await A.boot();
@@ -246,6 +246,161 @@ await good(B('login', { class_id: '27-002', password: 'secret1' }), 'B back');
 await good(B('enroll.save', { semester_id: sem(3).id }), 'B moves to 3');
 assert.equal((await good(B('history.load', { semester_id: sem(5).id }), 'history')).data.courses.length, 6);
 await bad(C('history.load', { semester_id: sem(5).id }), /not in that semester/, 'history elsewhere');
+// ---- version 2 ----
+{
+  const [P, Q, R, Z] = [person(), person(), person(), person()];
+  for (const [p, nick, cid] of [[P, 'Puja', '28-001'], [Q, 'Quazi', '28-002'], [R, 'Rafi', '28-003'], [Z, 'Zara', '28-009']]) await good(p('signup', { name: nick + ' Khan', nickname: nick, class_id: cid, password: 'secret1', join_code: 'bba27' }), 'signup');
+  for (const p of [P, Q, R]) await good(p('enroll.save', { semester_id: sem(3).id }), 'join 3');
+  await good(Z('enroll.save', { ...pick }), 'Z in 5');
+  const ids = {}; for (const [n, p] of [['P', P], ['Q', Q], ['R', R], ['Z', Z]]) ids[n] = (await p.boot()).me.id;
+  await good(S('user.save', { id: ids.R, role: 'cr', cr_semesters: [sem(3).id] }), 'R is CR');
+  const course = (k, x) => k.courses.find((y) => y.short === x);
+  let p = await P.boot();
+
+  // one viva for all courses, inside finals week
+  await good(R('finals.save', { semester_id: sem(3).id, finals_from: D(9), finals_until: D(13) }), 'finals');
+  await bad(P('finals.save', { semester_id: sem(3).id }), /Only the CR/, 'student sets finals');
+  const viva = await good(R('item.save', { semester_id: sem(3).id, tag_id: tag('Viva'), all_courses: true, date: D(10) }), 'viva');
+  p = await P.boot();
+  assert.ok(p.items.find((i) => i.id === viva.id).all_courses && p.semesters.find((x) => x.id === sem(3).id).finals_from === D(9));
+  assert.ok(p.notifications.some((n) => /Viva for all courses/.test(n.title)));
+  assert.ok(!(await Z.boot()).items.some((i) => i.id === viva.id), 'other semester has no viva');
+  ok('one viva for all courses in finals week');
+
+  // study: types, split, syllabus spread, parts, missed, journal
+  await good(P('course.type', { course_id: course(p, 'FIN').id, type: 'math' }), 'type');
+  await bad(P('course.type', { course_id: of('Finance')[0], type: 'math' }), /not one of yours/, 'type elsewhere');
+  await good(P('study.save', { study: { ...p.me.study, auto: true, cap: 600, windows: [{ days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '23:55' }] } }), 'plan');
+  p = await P.boot();
+  const FIN = course(p, 'FIN').id;
+  assert.ok(p.sessions.filter((x) => x.course_id === FIN && x.kind !== 'assignment').every((x) => x.math_min > 0 && x.read_min === 0), 'math only');
+  const vs = p.sessions.filter((x) => x.item_id === viva.id && x.topics.length);
+  assert.ok(new Set(vs.flatMap((x) => x.topics.map((y) => y.course_id))).size === 6, 'viva plan covers six courses');
+  const later = p.sessions.filter((x) => x.date > D(0))[0];
+  await good(P('course.type', { course_id: later.course_id || FIN, type: 'both', share: 50 }), 'both');
+  await good(P('session.save', { title: 'Both', date: D(1), start_time: '05:00', end_time: '06:00', course_id: later.course_id }), 'own');
+  p = await P.boot();
+  const own = p.sessions.find((x) => x.title === 'Both');
+  assert.deepEqual([own.read_min, own.math_min], [30, 30]);
+  await good(P('session.save', { id: own.id, read_done: true }), 'read done');
+  p = await P.boot(); assert.deepEqual([p.sessions.find((x) => x.id === own.id).read_done, p.sessions.find((x) => x.id === own.id).done], [true, false]);
+  await good(P('session.finish', { id: own.id, read_done: true, math_done: true, spent: 52, body: 'Solved 5 problems' }), 'finish');
+  p = await P.boot(); assert.ok(p.sessions.find((x) => x.id === own.id).done && p.journal[0].spent === 52 && p.journal[0].body === 'Solved 5 problems');
+  await bad(Q('session.finish', { id: own.id, spent: 1 }), /already removed/, 'finish of another person');
+  await bad(Q('journal.save', { id: p.journal[0].id, body: 'x' }), /already removed/, 'journal of another person');
+  await good(P('session.save', { title: 'Lost one', date: D(-1), start_time: '10:00', end_time: '11:00', course_id: FIN }), 'yesterday');
+  p = await P.boot();
+  const lost = p.sessions.find((x) => x.title === 'Lost one');
+  assert.equal((await good(P('missed.carry', { ids: [lost.id], days: 3 }), 'carry')).minutes, 60);
+  p = await P.boot();
+  assert.equal(p.sessions.find((x) => x.id === lost.id).missed, 'carried');
+  assert.equal(p.sessions.filter((x) => x.carry).reduce((n, x) => n + mins(x), 0), 60, 'all missed minutes come back');
+  assert.equal((await good(P('missed.carry', { ids: [lost.id], days: 3 }), 'carry twice')).count, 0);
+  ok('study: reading and math, finishing parts, journal, missed time carried once');
+
+  // CR mode
+  await good(R('profile.save', { prefs: { cr_mode: false } }), 'mode'); assert.equal((await R.boot()).me.prefs.cr_mode, false); await good(R('profile.save', { prefs: { cr_mode: true } }), 'mode');
+
+  // files
+  const file = { course_id: FIN, title: 'Slides', url: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view' };
+  await good(P('file.save', file), 'private file');
+  await bad(P('file.save', { ...file, shared: true }), /Only the CR/, 'student shares');
+  await bad(P('file.save', { ...file, course_id: of('Finance')[0] }), /your courses/, 'file elsewhere');
+  await bad(P('file.save', { ...file, url: 'javascript:alert(1)' }), /link/, 'unsafe link');
+  await good(R('file.save', { ...file, title: 'Shared', shared: true, notify: true }), 'shared');
+  let qd = await Q.boot();
+  assert.deepEqual(qd.files.map((f) => f.title), ['Shared'], 'private files stay private');
+  assert.ok(qd.notifications.some((n) => /New file/.test(n.title)));
+  await bad(Q('file.delete', { id: qd.files[0].id }), /Only the person/, 'student deletes shared');
+  await bad(Q('files.load', { semester_id: sem(3).id }), /your own courses/, 'student browses');
+  await bad(R('files.load', { semester_id: sem(5).id }), /your own courses/, 'CR browses another semester');
+  assert.ok((await good(S('files.load', {}), 'all files')).courses.length > 6, 'SuperUser sees all');
+  assert.equal((await Z.boot()).files.length, 0);
+  ok('files: private, shared by course, and limited to the right people');
+
+  // announcements
+  await bad(P('announce.save', { semester_id: sem(3).id, title: 'x' }), /Only the CR/, 'student announces');
+  await bad(R('announce.save', { semester_id: null, title: 'x' }), /Only the CR/, 'CR to everyone');
+  const an = await good(R('announce.save', { semester_id: sem(3).id, title: 'Marks sheet', body: 'See link', links: [{ label: 'Sheet', url: 'docs.google.com/spreadsheets/d/abc' }], pinned: true }), 'announce');
+  await good(S('announce.save', { semester_id: null, title: 'To all' }), 'to all');
+  qd = await Q.boot(); const zd = await Z.boot();
+  assert.deepEqual(qd.announcements.map((x) => x.title), ['Marks sheet', 'To all']);
+  assert.equal(qd.announcements[0].links[0].url, 'https://docs.google.com/spreadsheets/d/abc');
+  assert.deepEqual(zd.announcements.map((x) => x.title), ['To all']);
+  assert.ok(qd.notifications.some((n) => n.link === `announcements/${an.id}`));
+  ok('announcements with links reach the right people');
+
+  // groups
+  const MKTc = course(qd, 'MKT').id;
+  const work = await good(R('item.save', { semester_id: sem(3).id, tag_id: tag('Assignment'), course_id: MKTc, title: 'Brand report', date: D(6), group_work: true, group_size: 2 }), 'group assignment');
+  const single = await good(R('item.save', { semester_id: sem(3).id, tag_id: tag('CT'), course_id: MKTc, date: D(6), group_work: true }), 'CT');
+  assert.equal((await P.boot()).items.find((i) => i.id === single.id).group_work, false, 'a CT is never group work');
+  const g1 = await good(P('group.save', { course_id: MKTc, item_id: work.id, max_size: 9 }), 'make');
+  await bad(P('group.save', { course_id: MKTc, item_id: work.id }), /Already in Group 1/, 'second group');
+  await bad(Z('group.ask', { id: g1.id }), /another course/, 'ask from another semester');
+  await good(Q('group.ask', { id: g1.id }), 'ask');
+  await bad(Q('group.answer', { id: g1.id, ok: true }), /already answered/, 'let yourself in');
+  await good(P('group.answer', { id: g1.id, user_id: ids.Q, ok: true }), 'accept');
+  await bad(R('group.ask', { id: g1.id }), /full/, 'size set by CR');
+  const g2 = await good(R('group.save', { course_id: MKTc, item_id: work.id }), 'second');
+  let gs = (await good(P('groups.load', {}), 'load')).groups;
+  assert.deepEqual(gs.map((g) => g.number), [1, 2], 'numbers run by themselves');
+  await bad(P('group.number', { id: g1.id, number: 2 }), /Only the CR/, 'student renumbers');
+  await good(R('group.number', { id: g1.id, number: 2 }), 'renumber');
+  gs = (await good(P('groups.load', {}), 'load')).groups;
+  assert.deepEqual(gs.map((g) => [g.id, g.number]).sort((x, y) => x[0] - y[0]), [[g1.id, 2], [g2.id, 1]], 'numbers swap');
+  await bad(Q('group.prep', { id: g1.id, due: D(6), start: '21:00' }), /leader/, 'member plans');
+  assert.equal((await good(P('group.prep', { id: g1.id, due: D(6), nights: 3, start: '21:00', minutes: 90, parts: 'Survey\nSlides\nPractice' }), 'prep')).nights, 3);
+  await good(P('group.prep', { id: g1.id, due: D(6), nights: 2, start: '21:30', minutes: 60 }), 'prep again');
+  await good(P('item.save', { group_id: g1.id, tag_id: tag('Assignment'), title: 'First draft', date: D(4) }), 'group deadline');
+  await bad(Q('item.save', { group_id: g1.id, tag_id: tag('Assignment'), title: 'x', date: D(4) }), /leader/, 'member adds');
+  qd = await Q.boot();
+  const mineG = qd.items.filter((i) => i.group_id === g1.id);
+  assert.deepEqual(mineG.map((i) => i.title).sort(), ['First draft', 'Group prep 1 of 2', 'Group prep 2 of 2']);
+  assert.equal(qd.tags.find((x) => x.id === mineG.find((i) => i.prep).tag_id).name, 'Group');
+  assert.ok(!(await R.boot()).items.some((i) => i.group_id === g1.id), 'others do not see it');
+  await bad(Q('item.delete', { id: mineG[0].id }), /leader/, 'member deletes');
+  await good(Q('note.save', { item_id: mineG[0].id, date: mineG[0].date, body: 'ok' }), 'member writes a note');
+  await good(P('group.leader', { id: g1.id, user_id: ids.Q }), 'hand over');
+  await good(Q('group.prep', { id: g1.id, remove: true }), 'new leader removes prep');
+  ok('groups: ask, accept, size, numbers, leader, shared deadlines and night prep');
+
+  // chat
+  const pull = async (x, ack = []) => good(x('chat.pull', { ack }), 'pull');
+  await bad(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa1', body: 'hi' }), /accept/, 'message before accept');
+  await bad(P('chat.request', { user_id: ids.Z }), /your semester/, 'request outside semester');
+  await good(P('chat.request', { user_id: ids.Q }), 'request');
+  let l = (await pull(Q)).links[0];
+  assert.ok(l.status === 'pending' && !l.mine);
+  await bad(P('chat.answer', { id: l.id, answer: 'accept' }), /already answered/, 'accept own request');
+  await bad(R('chat.answer', { id: l.id, answer: 'accept' }), /gone/, 'stranger accepts');
+  await good(Q('chat.answer', { id: l.id, answer: 'accept' }), 'accept');
+  await good(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa2', body: 'Hello' }), 'send');
+  await good(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa2', body: 'Hello' }), 'send again');
+  let got = await pull(Q); assert.deepEqual(got.messages.map((x) => x.body), ['Hello']);
+  got = await pull(Q, got.messages.map((x) => x.id)); assert.equal(got.messages.length, 0, 'gone from the server once saved');
+  assert.equal((await pull(R)).messages.length, 0);
+  await good(P('chat.send', { group_id: g1.id, uid: 'bbbbbbbb1', body: 'Group hi' }), 'group');
+  await bad(R('chat.send', { group_id: g1.id, uid: 'bbbbbbbb2', body: 'x' }), /not in this group/, 'outsider in group');
+  assert.equal((await pull(Q)).messages[0].group_id, g1.id);
+  await good(Q('chat.answer', { id: l.id, answer: 'block' }), 'block');
+  await bad(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa3', body: 'x' }), /accept/, 'after block');
+  await bad(P('chat.request', { user_id: ids.Q }), /not taking/, 'request after block');
+  assert.equal((await pull(P)).links.length, 0);
+  await good(S('db.unlock', { password: 'secret1' }), 'unlock');
+  await bad(S('db.rows', { table: 'chat_outbox' }), /no such table/, 'letters are not in the database screen');
+  assert.ok(!('chat_outbox' in (await good(S('db.export'), 'export')).backup.tables));
+  const bk = (await good(S('db.export'), 'export')).backup;
+  await good(S('db.import', { backup: bk }), 'restore with groups');
+  await good(S('login', { class_id: 'S-1', password: 'secret1' }), 'super'); await good(Q('login', { class_id: '28-002', password: 'secret1' }), 'Q');
+  assert.equal((await Q.boot()).items.filter((i) => i.group_id).length, 1, 'group work survives a restore');
+  await good(Q('group.remove', { id: g1.id }), 'leave');
+  await good(P('login', { class_id: '28-001', password: 'secret1' }), 'P');
+  assert.equal((await P.boot()).groups.find((g) => g.id === g1.id).leader_id, ids.P, 'next member leads');
+  assert.ok((await (await fetch(`${BASE}/api/cron?job=now`)).json()).ok);
+  await good(C('login', { class_id: '27-003', password: 'secret2' }), 'C'); await good(B('login', { class_id: '27-002', password: 'secret1' }), 'B');
+  ok('chat: request first, kept only until delivered, blocking, groups, backup');
+}
 await good(S('sample.remove'), 'remove sample');
 assert.equal((await C.boot()).courses.length, 0);
 await good(C('account.delete', { password: 'secret2' }), 'delete me');

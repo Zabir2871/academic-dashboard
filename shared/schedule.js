@@ -90,6 +90,7 @@ export function expand({ items = [], exceptions = [], holidays = [], semesters =
       tag_id: item.tag_id,
       course_id: item.course_id,
       personal: !!item.owner_id,
+      group_id: item.group_id || null,
       cancelled: !!item.cancelled || (ex && ex.action === 'cancel') || false,
       changed: !!moved,
       change_note: (ex && ex.note) || '',

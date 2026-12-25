@@ -1,10 +1,12 @@
 'use client';
 import { useState } from 'react';
 import { ArrowLeft, BookOpen, ExternalLink, Pencil, Plus, Trash2, ChevronUp, ChevronDown } from 'lucide-react';
-import { canManage, go, rpc, useApp, useWorld } from './store.jsx';
-import { Area, Btn, Check2, CustomFields, CustomValues, Dialog, DoBtn, Empty, Ext, Field, Help, Input, Page, Prop, Select, Tabs, cx, useAsk } from './ui.jsx';
+import { canManage, go, rpc, useApp, useManage, useWorld } from './store.jsx';
+import { Area, Btn, Check2, CustomFields, CustomValues, Dialog, DoBtn, Empty, Ext, Field, Help, Input, DoneBox, Page, Prop, Seg, Select, Tabs, cx, useAsk } from './ui.jsx';
 import { DAYS, addDays, niceDate, weekdayOf } from '../shared/schedule.js';
+import { STUDY_TYPES } from '../shared/planner.js';
 import { Board } from './Routine.jsx';
+import { Files } from './Files.jsx';
 
 const ROLE = { core: 'Core', major: 'Major', minor: 'Minor' };
 const mastery = (list, prog) => (list.length ? Math.round(list.reduce((n, c) => n + (prog[c.id] || 0), 0) / list.length) : null);
@@ -12,9 +14,12 @@ const mastery = (list, prog) => (list.length ? Math.round(list.reduce((n, c) => 
 export default function Courses() {
   const { data, t, today } = useApp();
   const w = useWorld();
+  const sems = data.semesters.filter((s) => canManage(data.me, s.id));
+  const [sem, setSem] = useState(null); // null: the courses I take
   const soon = w.occ(today, addDays(today, 60)).filter((o) => !o.cancelled);
   return (
-    <Page title={t('courses.title')} tip={t('courses.tip')} actions={<Btn onClick={() => go('classes')}>{t('classes.title')}</Btn>}>
+    <Page title={t('courses.title')} tip={t('courses.tip')} actions={<>{!!sems.length && <Select aria-label="Whose courses" value={sem} onChange={setSem} empty="My courses" options={sems.map((s) => [s.id, `${s.title}, all courses`])} />}<Btn onClick={() => go('classes')}>{t('classes.title')}</Btn></>}>
+      {sem !== null ? <SemesterCourses key={sem} id={sem} /> : <>
       {!data.courses.length && <Empty>{data.me.semester_id ? 'The SuperUser has not added courses to this semester yet.' : 'Choose your semester first.'}</Empty>}
       <div className="courses">
         {data.courses.map((c) => {
@@ -35,8 +40,18 @@ export default function Courses() {
           );
         })}
       </div>
+      </>}
     </Page>
   );
+}
+/** Every course of a semester, for its CR and the SuperUser. */
+function SemesterCourses({ id }) {
+  const [m, reload] = useManage(id);
+  const [open, setOpen] = useState(null);
+  if (!m) return <p className="muted">Loading</p>;
+  if (open) return <CoursePage id={open} src={m} reload={reload} onBack={() => setOpen(null)} />;
+  if (!m.courses.length) return <Empty>No courses in this semester yet.</Empty>;
+  return <div className="courses">{m.courses.map((c) => <button type="button" key={c.id} className={cx('course', 'c-' + c.color)} onClick={() => setOpen(c.id)}><span className="spine"><b>{c.short || c.code || c.title}</b></span><span className="course-body"><small>{[c.code, c.kind === 'core' ? 'Core' : 'Major or minor'].filter(Boolean).join(', ')}</small><b>{c.title}</b><span className="muted">{c.instructor || 'Instructor not added'}</span></span></button>)}</div>;
 }
 
 export function CoursePage({ id, tab = 'about', src, reload, onBack }) {
@@ -58,18 +73,21 @@ export function CoursePage({ id, tab = 'about', src, reload, onBack }) {
         <div><small>{[c.code, c.my_role && ROLE[c.my_role], c.credit && `${c.credit} credit`].filter(Boolean).join(', ')}</small><h1>{c.title}</h1></div>
         {/^https?:/.test(c.link) && <a className="btn" href={c.link} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden />{t('form.course.link.label')}</a>}
       </header>
-      <Tabs value={cur} onChange={set} label="Course sections" options={[['about', 'About'], ['syllabus', 'Syllabus', chapters.length], ['books', 'Books', books.length], ['exams', 'Exams'], ...(src ? [] : [['classes', 'Past classes']])]} />
+      <Tabs value={cur} onChange={set} label="Course sections" options={[['about', 'About'], ['syllabus', 'Syllabus', chapters.length], ['books', 'Books', books.length], ['exams', 'Exams'], ...(src ? [] : [['files', 'Files', data.files.filter((f) => f.course_id === c.id).length], ['classes', 'Past classes']])]} />
       {cur === 'about' && <About c={c} slots={slots} w={w} manage={manage} reload={reload} />}
       {cur === 'syllabus' && <Syllabus c={c} list={chapters} manage={manage} own={!src} reload={reload} />}
       {cur === 'books' && <Books c={c} list={books} manage={manage} reload={reload} />}
       {cur === 'exams' && <Board w={w} courseId={c.id} />}
+      {cur === 'files' && <Files courseId={c.id} />}
       {cur === 'classes' && <ClassLog w={w} courseId={c.id} />}
     </div>
   );
 }
 
 function About({ c, slots, w, manage, reload }) {
-  const { t } = useApp();
+  const { t, today, act } = useApp();
+  const past = w.src.results ? w.occ(addDays(today, -200), today).filter((o) => o.course_id === c.id && o.tag?.kind === 'class' && !o.cancelled) : [];
+  const went = past.filter((o) => w.done(o)).length;
   const [edit, setEdit] = useState(false);
   const L = (k) => t(`form.course.${k}.label`);
   return (
@@ -78,6 +96,8 @@ function About({ c, slots, w, manage, reload }) {
         <Prop label={L('instructor')}>{c.instructor || <span className="muted">Not added yet</span>}</Prop>
         <Prop label={L('instructor_contact')}>{c.instructor_contact && <span className="pre">{c.instructor_contact}</span>}</Prop>
         <Prop label="Weekly classes">{slots.length ? <ul className="plain">{slots.map((s) => <li key={s.id}>{DAYS[s.weekday]}, {w.span(s.start_time, s.end_time)}{s.room && `, ${s.room}`}</li>)}</ul> : <span className="muted">Not in the routine yet</span>}</Prop>
+        <Prop label="Attendance">{went > 0 && `${went} of ${past.length} classes ticked`}</Prop>
+        <Prop label={L('study_type')}>{w.src.results ? <Seg label={L('study_type')} value={c.my_type} options={STUDY_TYPES} onChange={(type) => act('course.type', { course_id: c.id, type, share: c.read_share }, { now: (d) => ({ ...d, courses: d.courses.map((x) => (x.id === c.id ? { ...x, my_type: type } : x)) }) })} /> : STUDY_TYPES.find((x) => x[0] === c.study_type)?.[1]}</Prop>
         <Prop label={L('marking')}>{c.marking && <span className="pre">{c.marking}</span>}</Prop>
         <Prop label={L('description')}>{c.description && <span className="pre">{c.description}</span>}</Prop>
         <CustomValues form="course" value={c.custom} />
@@ -97,6 +117,7 @@ function CourseDetails({ c, onClose, reload }) {
     <Dialog wide title={`Edit ${c.title}`} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><DoBtn kind="primary" run={async () => { if (await act('course.details', v, { ok: 'Course saved' })) { await reload?.(); onClose(); } }}>Save course</DoBtn></>}>
       <div className="form">
         {F.map((k) => <Field key={k} k={`form.course.${k}`} wide={k === 'marking' || k === 'description'}>{k === 'marking' || k === 'description' ? <Area value={v[k]} onChange={up(k)} /> : <Input value={v[k]} onChange={up(k)} />}</Field>)}
+        <Field k="form.course.study_type" wide group><Seg value={v.study_type} onChange={up('study_type')} options={STUDY_TYPES} /></Field>
         <CustomFields form="course" value={v.custom} onChange={up('custom')} />
       </div>
     </Dialog>
@@ -197,7 +218,7 @@ export function ClassLog({ w, courseId, history }) {
               const note = w.notes.get(o.key)?.body;
               const topic = [w.chapter.get(log?.chapter_id)?.title, log?.topic].filter(Boolean).join(': ');
               const Tag = history ? 'div' : 'a';
-              return <Tag key={o.key} className={cx('logrow', 'c-' + w.colour(o))} {...(history ? {} : { href: `#/item/${o.item_id}/${o.orig_date}` })}><b>{w.name(o, true)}</b><span className={topic ? '' : 'muted'}>{topic || 'Topic not written yet'}</span>{note ? <span className="mynote">{history ? note : note.replace(/^\s*(#{1,3}|>|[-*])\s+(\[[ xX]\]\s*)?/gm, '').replace(/[*`]/g, '').slice(0, 180)}</span> : !history && <span className="write">Write your notes</span>}</Tag>;
+              return <div key={o.key} className={cx('logwrap', 'c-' + w.colour(o))}>{!history && <DoneBox o={o} w={w} />}<Tag className={cx('logrow', 'c-' + w.colour(o))} {...(history ? {} : { href: `#/item/${o.item_id}/${o.orig_date}` })}><b>{w.name(o, true)}</b><span className={topic ? '' : 'muted'}>{topic || 'Topic not written yet'}</span>{note ? <span className="mynote">{history ? note : note.replace(/^\s*(#{1,3}|>|[-*])\s+(\[[ xX]\]\s*)?/gm, '').replace(/[*`]/g, '').slice(0, 180)}</span> : !history && <span className="write">Write your notes</span>}</Tag></div>;
             })}</div>
           </section>
         ))}

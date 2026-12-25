@@ -7,12 +7,13 @@ import { Oops, sha } from '../../../lib/util.js';
 import { DAYS_SIGNED_IN, mine, open } from '../../../lib/actions/account.js';
 import { student } from '../../../lib/actions/student.js';
 import { routine } from '../../../lib/actions/routine.js';
+import { social } from '../../../lib/actions/social.js';
 import { superuser } from '../../../lib/actions/super.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-const signedIn = { ...mine, ...student, ...routine };
+const signedIn = { ...mine, ...student, ...routine, ...social };
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
 export async function POST(req) {
