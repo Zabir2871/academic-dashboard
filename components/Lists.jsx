@@ -1,7 +1,7 @@
 'use client';
 // To-dos, free pages, notifications.
 import { useState } from 'react';
-import { Bell, CalendarClock, FileText, FolderOpen, GraduationCap, Megaphone, MessageCircle, Plus, Trash2, Users } from 'lucide-react';
+import { Bell, CalendarClock, FileText, FolderOpen, GraduationCap, Mail, Megaphone, Plus, Trash2, Users } from 'lucide-react';
 import { go, useApp, useWorld } from './store.jsx';
 import { Area, Btn, Check2, Course, Dialog, DoBtn, Empty, Field, Input, NoteEditor, Page, Seg, Select, Tabs, cx, useAsk } from './ui.jsx';
 import { addDays, niceDate, relativeDay } from '../shared/schedule.js';
@@ -106,7 +106,7 @@ function OnePage({ page }) {
   );
 }
 
-const ICON = { upcoming: Bell, change: CalendarClock, new: CalendarClock, notice: Megaphone, group: Users, chat: MessageCircle, file: FolderOpen, study: GraduationCap };
+const ICON = { upcoming: Bell, change: CalendarClock, new: CalendarClock, notice: Megaphone, group: Users, mail: Mail, chat: Mail, file: FolderOpen, study: GraduationCap };
 /** Study sessions that belong in the notification window: today's and tomorrow's, unless their reminder is off. */
 export const studyNotes = (data, today, time) => data.sessions.filter((s) => s.notify && !s.done && !s.missed && (s.date === today || s.date === addDays(today, 1)));
 export const studyDue = (data, today, time) => studyNotes(data, today, time).filter((s) => s.date === today && s.start_time <= time && !isMissed(s, today, time));

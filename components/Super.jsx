@@ -7,6 +7,8 @@ import { Area, Btn, Check2, ColorPick, Course, CustomFields, DayPick, Dialog, Do
 import { DEFAULT_TEXTS, FIXED_FIELDS, FORM_FIELDS, TEXT_GROUPS } from '../shared/texts.js';
 import { DAYS, niceDate } from '../shared/schedule.js';
 import { STUDY_TYPES } from '../shared/planner.js';
+import { num } from '../shared/marks.js';
+import { OutlineDialog } from './Outline.jsx';
 import { FormDialog } from './Settings.jsx';
 import { TagDialog } from './Item.jsx';
 
@@ -36,6 +38,7 @@ function Start({ s, run }) {
     [s.courses.some((c) => !c.sample), 'Add the courses of a semester', 'courses'],
     [data.semesters.some((x) => x.start_date), 'Set when the semester starts and ends', 'semesters'],
     [s.users.length > 1, 'Share the app link, so students can sign up', 'people'],
+    [s.parts.some((p) => s.courses.some((c) => c.id === p.course_id && !c.sample)), 'Set the outline of each course, so marks can be worked out', 'courses'],
     [crs.length > 0, 'Appoint a CR for each semester', 'people'],
     [s.entries > 0 && s.courses.some((c) => !c.sample && c.entries), 'Put in the weekly routine, or let the CR do it', null],
   ];
@@ -71,7 +74,7 @@ function People({ s, run }) {
     <>
       <div className="bar"><Input value={find} onChange={setFind} placeholder="Search by name or class ID" aria-label="Search people" /><Select aria-label="Semester" value={sem} onChange={setSem} empty="All semesters" options={data.semesters.map((x) => [x.id, x.title])} /><Btn icon={Plus} onClick={() => setAdd(true)}>Add a person</Btn></div>
       <div className="tablewrap"><table className="cards-sm"><thead><tr><th>Name</th><th>Class ID</th><th>Semester</th><th>Role</th><th>Last here</th><th><span className="sr">Actions</span></th></tr></thead><tbody>
-        {list.map((u) => <tr key={u.id} className={u.disabled ? 'dim' : ''}><td><b>{u.name}</b> <span className="muted">{u.nickname}</span></td><td>{u.class_id}</td><td>{title(u.semester_id)}</td><td>{u.role === 'super' ? 'SuperUser' : u.role === 'cr' ? `CR of ${u.cr_semesters.map(title).join(', ')}` : 'Student'}{u.disabled && ', switched off'}</td><td>{u.last_seen ? niceDate(u.last_seen.slice(0, 10)) : 'Never'}</td><td><Btn icon={Pencil} onClick={() => setEdit(u)}>Manage</Btn></td></tr>)}
+        {list.map((u) => <tr key={u.id} className={u.disabled ? 'dim' : ''}><td><b>{u.name}</b> <span className="muted">{u.nickname}</span></td><td>{u.class_id}</td><td>{title(u.semester_id)}</td><td>{u.role === 'super' ? 'SuperUser' : u.role === 'cr' ? `CR of ${u.cr_semesters.map(title).join(', ')}` : 'Student'}{u.role === 'cr' && <span className={cx('crtag', 'c-' + u.cr_color)}>{u.cr_label || u.nickname}</span>}{u.disabled && ', switched off'}</td><td>{u.last_seen ? niceDate(u.last_seen.slice(0, 10)) : 'Never'}</td><td><Btn icon={Pencil} onClick={() => setEdit(u)}>Manage</Btn></td></tr>)}
       </tbody></table></div>
       {!list.length && <Empty>Nobody matches that.</Empty>}
       {edit && <PersonDialog u={edit} run={run} onClose={() => setEdit(null)} />}
@@ -81,7 +84,7 @@ function People({ s, run }) {
 }
 function PersonDialog({ u, run, onClose }) {
   const { data } = useApp();
-  const [v, set] = useState({ name: u.name, nickname: u.nickname, class_id: u.class_id, role: u.role, cr_semesters: u.cr_semesters.length ? u.cr_semesters : u.semester_id ? [u.semester_id] : [] });
+  const [v, set] = useState({ name: u.name, nickname: u.nickname, class_id: u.class_id, role: u.role, cr_label: u.cr_label || '', cr_color: u.cr_color || 'indigo', cr_semesters: u.cr_semesters.length ? u.cr_semesters : u.semester_id ? [u.semester_id] : [] });
   const [pw, setPw] = useState('');
   const [ask, setAsk] = useAsk();
   const self = u.id === data.me.id;
@@ -92,6 +95,9 @@ function PersonDialog({ u, run, onClose }) {
         <Field k="form.auth.name"><Input value={v.name} onChange={up('name')} /></Field><Field k="form.auth.nickname"><Input value={v.nickname} onChange={up('nickname')} /></Field><Field k="form.auth.class_id"><Input value={v.class_id} onChange={up('class_id')} /></Field>
         {!self && <Field label="Role" wide group tip="A CR can change the routine, syllabus and books of the semesters you pick."><Seg value={v.role} onChange={up('role')} options={[['student', 'Student'], ['cr', 'CR'], ['super', 'SuperUser']]} /></Field>}
         {v.role === 'cr' && <Field label="CR of" wide group><div className="chapterpick">{data.semesters.map((s) => <Check2 key={s.id} checked={v.cr_semesters.includes(s.id)} onChange={(on) => up('cr_semesters')(on ? [...v.cr_semesters, s.id] : v.cr_semesters.filter((x) => x !== s.id))}>{s.title}</Check2>)}</div></Field>}
+        {v.role === 'cr' && <Field label="CR tag" tip="When a semester has two or more CRs, every routine entry shows the tag of the CR who gave it."><Input value={v.cr_label} onChange={up('cr_label')} maxLength={16} placeholder={`Empty: ${v.nickname}`} /></Field>}
+        {v.role === 'cr' && <Field label="Preview" group><p><span className={cx('crtag', 'c-' + v.cr_color)}>{v.cr_label || v.nickname}</span></p></Field>}
+        {v.role === 'cr' && <Field label="Colour of the tag" wide group><ColorPick value={v.cr_color} onChange={up('cr_color')} /></Field>}
         {v.role === 'super' && !self && <p className="warn wide">A second SuperUser can change everything, including the database and your account.</p>}
       </div>
       {!self && <><hr /><div className="form"><Field label="Set a new password" tip="For people who forgot theirs. They are signed out everywhere."><Input value={pw} onChange={setPw} placeholder="At least 6 characters" autoComplete="off" /></Field><div className="field end"><DoBtn disabled={pw.length < 6} run={async () => { if (await run('user.password', { id: u.id, password: pw }, 'Password changed')) setPw(''); }}>Set password</DoBtn></div></div>
@@ -136,22 +142,25 @@ function SemesterDialog({ x, run, onClose, setAsk }) {
 }
 
 const KIND = { core: 'Core', major: 'Major only', minor: 'Minor only', either: 'Major or minor' };
-function CoursesAdmin({ s, run }) {
+function CoursesAdmin({ s, run, load }) {
   const { data } = useApp();
   const [sem, setSem] = useState(data.me.semester_id || s.courses[0]?.semester_id || data.semesters[0]?.id);
   const [edit, setEdit] = useState(null);
+  const [outline, setOutline] = useState(null);
   const [ask, setAsk] = useAsk();
   const x = data.semesters.find((y) => y.id === sem);
+  const partsOf = (id) => s.parts.filter((p) => p.course_id === id);
   const list = s.courses.filter((c) => c.semester_id === sem);
   const core = list.filter((c) => c.kind === 'core');
-  const row = (c) => <tr key={c.id} className={'c-' + c.color}><td><Course c={c} /> <b>{c.title}</b> <span className="muted">{c.code}</span>{c.sample && <span className="state amber">Sample</span>}</td><td>{c.instructor || <span className="muted">Not added</span>}</td><td>{KIND[c.kind]}{c.kind !== 'core' && `, picked by ${c.picked}`}</td><td>{c.entries} in routine</td><td><Btn icon={Pencil} tip="Edit course" onClick={() => setEdit(c)} /><Btn icon={Trash2} tip="Delete course" onClick={() => setAsk({ title: `Delete ${c.title}?`, body: `This also deletes its syllabus, books, ${c.entries} routine entries and every note students wrote for it. It cannot be undone.`, yes: 'Delete course', onYes: () => run('course.delete', { id: c.id }, 'Course deleted') })} /></td></tr>;
-  const T = ({ rows }) => <div className="tablewrap"><table className="cards-sm"><thead><tr><th>Course</th><th>Instructor</th><th>Type</th><th>Routine</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{rows.map(row)}</tbody></table></div>;
+  const row = (c) => <tr key={c.id} className={'c-' + c.color}><td><Course c={c} /> <b>{c.title}</b> <span className="muted">{c.code}</span>{c.sample && <span className="state amber">Sample</span>}</td><td>{c.instructor || <span className="muted">Not added</span>}</td><td>{KIND[c.kind]}{c.kind !== 'core' && `, picked by ${c.picked}`}</td><td>{c.entries} in routine</td><td><button type="button" className={cx('linkish', !partsOf(c.id).length && 'late')} onClick={() => setOutline(c)}>{partsOf(c.id).length ? partsOf(c.id).reduce((a, p) => { a[p.kind === 'final' ? 1 : 0] += p.marks; return a; }, [0, 0]).join(' + ') : 'Set outline'}</button></td><td><Btn icon={Pencil} tip="Edit course" onClick={() => setEdit(c)} /><Btn icon={Trash2} tip="Delete course" onClick={() => setAsk({ title: `Delete ${c.title}?`, body: `This also deletes its syllabus, books, ${c.entries} routine entries and every note students wrote for it. It cannot be undone.`, yes: 'Delete course', onYes: () => run('course.delete', { id: c.id }, 'Course deleted') })} /></td></tr>;
+  const T = ({ rows }) => <div className="tablewrap"><table className="cards-sm"><thead><tr><th>Course</th><th>Instructor</th><th>Type</th><th>Routine</th><th>Outline</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{rows.map(row)}</tbody></table></div>;
   return (
     <>
       <div className="bar"><Select aria-label="Semester" value={sem} onChange={setSem} options={data.semesters.map((y) => [y.id, `${y.title} (${s.courses.filter((c) => c.semester_id === y.id).length})`])} /><Btn kind="primary" icon={Plus} onClick={() => setEdit({ semester_id: sem, kind: 'core', color: ['green', 'blue', 'orange', 'violet', 'rose', 'teal', 'amber', 'indigo', 'lime', 'magenta', 'cyan', 'brown'][list.length % 12] })}>Add a course</Btn></div>
       <Section title="Core courses" tip="Every student of the semester gets these.">{core.length !== x?.core_count && <p className="warn">{x?.title} should have {x?.core_count} core courses. It has {core.length}.</p>}{core.length ? <T rows={core} /> : <Empty>No core courses yet.</Empty>}</Section>
       {(x?.major_count > 0 || x?.minor_count > 0 || list.length > core.length) && <Section title="Major and minor courses" tip={`Each student picks ${x?.major_count} major and ${x?.minor_count} minor.`}>{data.tracks.filter((t) => list.some((c) => c.track_id === t.id)).map((t) => <div key={t.id}><h3>{t.name}</h3><T rows={list.filter((c) => c.track_id === t.id)} /></div>)}{list.length === core.length && <Empty>No major or minor courses yet. Add a course and choose its type.</Empty>}</Section>}
       {edit && <CourseDialog c={edit} run={run} onClose={() => setEdit(null)} />}
+      {outline && <OutlineDialog c={outline} parts={partsOf(outline.id)} siblings={list} onClose={() => setOutline(null)} onSaved={async () => { setOutline(null); await load(); }} />}
       {ask}
     </>
   );
@@ -281,7 +290,13 @@ function AppSettings({ s, run }) {
         <Field label="Join code" tip="When set, new people need it to sign up. Share it with your class only."><Input value={v.join_code} onChange={up('join_code')} placeholder="Empty: anyone can join" /></Field>
         <div className="field wide"><Switch checked={v.signup_open} onChange={up('signup_open')} tip="When off, only you can add people.">People can create accounts</Switch></div>
       </div>
-      <DoBtn kind="primary" run={() => run('settings.save', v, 'Settings saved')}>Save settings</DoBtn>
+      <h3>Marks and attendance</h3>
+      <div className="form">
+        <Field label="Attendance needed for the final" tip="In percent of all classes."><Input type="number" min={0} max={100} value={v.attendance_min} onChange={up('attendance_min')} /></Field>
+        <Field label="Marks before the final" tip="What the outline of a course should add up to without the final."><Input type="number" min={0} max={100} value={v.internal_marks} onChange={up('internal_marks')} /></Field>
+        <Field label="Grading system" wide group tip="The lowest mark for each grade, out of 100."><div className="gradeedit"><span>From mark</span><span>Grade</span><span>Point</span><span />{v.grades.map((g, i) => { const set2 = (p) => up('grades')(v.grades.map((y, j) => (j === i ? { ...y, ...p } : y))); return [<Input key={i + 'm'} aria-label={`Lowest mark for ${g.letter}`} inputMode="decimal" value={g.min} onChange={(min) => set2({ min })} />, <Input key={i + 'l'} aria-label="Grade" value={g.letter} maxLength={4} onChange={(letter) => set2({ letter })} />, <Input key={i + 'p'} aria-label={`Point for ${g.letter}`} inputMode="decimal" value={g.point} onChange={(point) => set2({ point })} />, <Btn key={i + 'd'} icon={Trash2} tip="Remove grade" onClick={() => up('grades')(v.grades.filter((_, j) => j !== i))} />]; })}</div><Btn icon={Plus} onClick={() => up('grades')([...v.grades, { min: '', letter: '', point: '' }])}>Add a grade</Btn></Field>
+      </div>
+      <DoBtn kind="primary" run={() => run('settings.save', { ...v, grades: v.grades.map((g) => ({ ...g, min: num(g.min), point: num(g.point) })) }, 'Settings saved')}>Save settings</DoBtn>
       <Section title="Days off for every semester" tip="CRs add days off for their own semester. These apply to all.">
         <div className="form"><Field k="form.holiday.title" wide><Input value={h.title} onChange={(title) => setH({ ...h, title })} /></Field><Field k="form.holiday.from_date"><Input type="date" value={h.from_date} onChange={(from_date) => setH({ ...h, from_date })} /></Field><Field k="form.holiday.until_date"><Input type="date" value={h.until_date} onChange={(until_date) => setH({ ...h, until_date })} /></Field></div>
         <DoBtn icon={Plus} run={async () => { if (await run('holiday.save', { ...h, semester_id: null }, 'Days off added')) setH({ title: '', from_date: '', until_date: '' }); }}>Add days off</DoBtn>

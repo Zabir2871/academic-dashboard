@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { expand, lanes, addDays, weekdayOf, nowIn, span } from '../shared/schedule.js';
-import { buildPlan, carryShare, DEFAULT_STUDY, partsOf, splitTime, spread } from '../shared/planner.js';
+import { buildPlan, carryShare, DEFAULT_STUDY, lengthOf, partsOf, rotation, splitTime, spread } from '../shared/planner.js';
+import { attendance, courseResult, eventWorth, gpa, gradeOf, neediness, partResult } from '../shared/marks.js';
 import { makeIcs, googleUrl } from '../shared/calendar.js';
 
 // 2026-12-27 is a Sunday
@@ -38,7 +39,7 @@ test('off days hide official classes, not personal ones', () => {
 });
 
 const run = (over = {}, study = {}) => buildPlan({
-  study: { ...DEFAULT_STUDY, ...study }, today: '2026-12-27', now: '08:00', horizon: 7,
+  study: { ...DEFAULT_STUDY, auto: true, ...study }, today: '2026-12-27', now: '08:00', horizon: 7,
   occurrences: tagged(expand({ items: [cls, exam] }, '2026-12-27', '2027-03-01')),
   courses: [{ id: 1, short: 'FIN' }, { id: 2, short: 'MKT' }],
   chapters: [{ id: 11, course_id: 1, title: 'Risk' }, { id: 12, course_id: 1, title: 'Bonds' }], ...over,
@@ -138,4 +139,93 @@ test('Dhaka clock and labels', () => {
   assert.deepEqual(nowIn('Asia/Dhaka', new Date('2026-12-25T19:30:00Z')), { date: '2026-12-26', time: '01:30' });
   assert.equal(span('10:00', '11:30'), '10:00 to 11:30 am');
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+});
+
+// ---- topics, weights and own plans ----
+const CH = [{ id: 1, course_id: 1, title: 'Risk' }, { id: 2, course_id: 1, title: 'Bonds' }, { id: 3, course_id: 2, title: 'Pricing' }];
+const TP = [{ id: 11, chapter_id: 1, title: 'Beta' }, { id: 12, chapter_id: 1, title: 'CAPM' }, { id: 13, chapter_id: 1, title: 'Portfolio' }, { id: 21, chapter_id: 2, title: 'Yield' }, { id: 31, chapter_id: 3, title: 'Skimming' }];
+const topicIds = (l) => [...new Set(l.flatMap((s) => s.topics.map((t) => t.topic_id).filter(Boolean)))].sort((a, b) => a - b);
+test('plan: exam days carry topics, finished and unchosen topics are left out', () => {
+  const e = { ...exam, chapter_ids: [1, 2], topic_ids: [11, 12] };
+  const o = { occurrences: tagged(expand({ items: [e] }, '2026-12-27', '2027-03-01')), chapters: CH, topics: TP };
+  assert.deepEqual(topicIds(run(o, only(4)).sessions), [11, 12, 21]);
+  assert.deepEqual(topicIds(run({ ...o, doneTopics: new Set([12]) }, only(4)).sessions), [11, 21]);
+  assert.deepEqual(topicIds(run({ ...o, progress: { 1: 100 } }, only(4)).sessions), [21]);
+  assert.ok(run(o, only(4)).sessions.some((s) => /^FIN: Risk \(/.test(s.title)));
+});
+test('plan: daily reading walks through the topics day by day', () => {
+  const daily = { rules: [{ id: 'd', type: 'daily', on: true, minutes: 25, days: [0, 1, 2, 3, 4, 5, 6], focus: 1 }] };
+  const { sessions } = run({ occurrences: [], chapters: CH, topics: TP }, daily);
+  assert.deepEqual(sessions.slice(0, 5).map((s) => s.topics[0].topic_id), [11, 12, 13, 21, 11]);
+});
+test('plan: a heavier course comes up more often, a heavier exam gets more time', () => {
+  const r = rotation([{ id: 1, weight: 5 }, { id: 2, weight: 1 }]);
+  assert.deepEqual([r.length, r.filter((x) => x === 1).length], [6, 5]);
+  assert.deepEqual(rotation([{ id: 2 }, { id: 1 }]), [1, 2]);
+  const sum = (x) => x.sessions.reduce((n, s) => n + lengthOf(s), 0);
+  const base = sum(run({}, only(4)));
+  assert.ok(sum(run({ worth: { 2: 20 } }, only(4))) > base && sum(run({ worth: { 2: 5 } }, only(4))) < base);
+  assert.equal(sum(run({ worth: { 2: 20 } }, { ...only(4), by_marks: false })), base);
+  assert.ok(sum(run({ courses: [{ id: 1, short: 'FIN', weight: 5 }] }, only(4))) > base);
+});
+const mine = { id: 'p1', type: 'plan', on: true, minutes: 60, from: '2026-12-27', until: '2026-12-31', days: [0, 1, 2, 3, 4, 5, 6], start: '06:00', end: '08:00', order: 'mix', courses: [{ id: 1, weight: 3, type: 'both', share: 50, chapters: [{ id: 1, weight: 5, topics: null }, { id: 2, weight: 1, topics: null }] }, { id: 2, weight: 3, type: 'theory', chapters: [{ id: 3, weight: 3, topics: null }] }] };
+const own = (over = {}, study = {}) => run({ occurrences: [], chapters: CH, topics: TP, now: '05:00', ...over }, { auto: false, rules: [mine, ...DEFAULT_STUDY.rules], ...study }).sessions;
+test('own plan: runs in its own hours, without the automatic rules, and uses the weights', () => {
+  const l = own();
+  assert.ok(l.length && l.every((s) => s.kind === 'plan' && s.start_time >= '06:00' && s.end_time <= '08:00'));
+  const min = (f) => l.filter(f).reduce((n, s) => n + lengthOf(s), 0);
+  assert.equal(min(() => true), 300);
+  assert.equal(min((s) => s.course_id === 1), 150);
+  assert.ok(min((s) => s.topics.some((t) => t.id === 1)) > 2 * min((s) => s.topics.some((t) => t.id === 2)));
+  assert.deepEqual(topicIds(l), [11, 12, 13, 21, 31]);
+  assert.ok(l.every((s) => lengthOf(s) >= 15), 'no scraps');
+  assert.ok(l.filter((s) => s.course_id === 1 && lengthOf(s) >= 10).every((s) => s.math_min > 0) && l.filter((s) => s.course_id === 2).every((s) => s.math_min === 0));
+});
+test('own plan: carried time waits while the automatic plan is off', () => {
+  const c = [{ course_id: 1, minutes: 60, days: 2, from_date: '2026-12-27', title: 'x' }];
+  assert.ok(own({ carries: c }).every((s) => !s.carry) && own({ carries: c }, { auto: true }).some((s) => s.carry));
+});
+test('own plan: finished topics leave, and work done is counted', () => {
+  assert.deepEqual(topicIds(own({ doneTopics: new Set([11, 31]) })), [12, 13, 21]);
+  assert.equal(own({ progress: { 1: 100, 2: 100, 3: 100 } }).length, 0);
+  const did = [{ done: true, rule_key: 'p1:2026-12-27', start_time: '06:00', end_time: '07:00', date: '2026-12-27', topics: [{ id: 3, topic_id: 31 }] }];
+  const later = own({ today: '2026-12-28', finished: did }).filter((s) => s.course_id === 2).reduce((n, s) => n + lengthOf(s), 0);
+  assert.ok(later > 60 && later < 110);
+});
+
+// ---- marks ----
+const P = [{ id: 1, kind: 'attendance', marks: 10, tag_ids: [] }, { id: 2, kind: 'marks', marks: 20, tag_ids: [2], planned: 3, keep: 2 }, { id: 3, kind: 'marks', marks: 30, tag_ids: [4] }, { id: 4, kind: 'final', marks: 40, tag_ids: [8] }];
+const ev = (key, tag_id, got, total, more = {}) => ({ key, got, total, item: { id: key, tag_id, ...more } });
+test('attendance: 75% of 28 classes', () => {
+  assert.deepEqual(attendance({ planned: 28, held: 12, attended: 8 }), { total: 28, need: 21, held: 12, attended: 8, left: 16, must: 13, canMiss: 3, percent: 66.7, state: 'ok' });
+  assert.equal(attendance({ held: 20, attended: 12 }).state, 'impossible');
+  assert.equal(attendance({ held: 25, attended: 21 }).state, 'safe');
+  assert.equal(attendance({ planned: 28, held: 30, attended: 30 }).total, 30);
+});
+test('best 2 of 3: the worst one is dropped, events weigh by their marks', () => {
+  const r = partResult(P[1], [ev('a', 2, 9, 10), ev('b', 2, 2, 10), ev('c', 2, 14, 20)]);
+  assert.deepEqual([...r.dropped], ['b']);
+  assert.ok(Math.abs(r.earned - 20 * (23 / 30)) < 1e-9 && r.open === 0);
+  const always = partResult(P[1], [ev('a', 2, 9, 10), ev('b', 2, 2, 10, { best_count: false }), ev('c', 2, 8, 10)]);
+  assert.equal(always.dropped.size, 0);
+  const one = partResult(P[1], [ev('a', 2, 8, 10)], { expected: 50 });
+  assert.deepEqual([one.earned, one.open, one.projected], [8, 10, 13]);
+});
+test('what is needed in the final for each grade', () => {
+  const r = courseResult({ parts: P, events: [ev('a', 2, 8, 10), ev('b', 2, 8, 10), ev('m', 4, 24, 30)], att: { held: 10, attended: 9 } });
+  assert.deepEqual([r.projected, r.innerMarks, r.finalMarks], [49, 60, 40]);
+  const n = Object.fromEntries(r.needs.map((x) => [x.letter, [x.need, x.state]]));
+  assert.deepEqual(n['A+'], [31, 'needed']); assert.deepEqual(n.C, [0, 'secured']); assert.deepEqual(n.B, [11, 'needed']);
+  const poor = courseResult({ parts: P, entered: { 1: 5, 2: 5, 3: 10 } });
+  assert.equal(poor.needs.find((x) => x.letter === 'A+').state, 'impossible');
+  assert.equal(poor.needs.find((x) => x.letter === 'D').need, 20);
+  const over = courseResult({ parts: P, entered: { 1: 10, 2: 18, 3: 27, 4: 25 } });
+  assert.deepEqual([over.total, over.grade.letter, over.finalDone], [80, 'A+', true]);
+  assert.ok(neediness(poor, 'A').weight === 5 && neediness(r, 'C').weight === 1);
+});
+test('grades, GPA and how much an event decides', () => {
+  assert.deepEqual([80, 79.9, 75, 44, 39.99].map((x) => gradeOf(x).letter), ['A+', 'A', 'A', 'D', 'F']);
+  assert.deepEqual(gpa([{ credit: 3, point: 4 }, { credit: 1, point: 2 }]), { credit: 4, value: 3.5 });
+  const items = [{ id: 1, tag_id: 4, marks: '20' }, { id: 2, tag_id: 4, marks: '10' }, { id: 3, tag_id: 2, marks: '10' }, { id: 4, tag_id: 8, marks: '' }];
+  assert.deepEqual(items.map((i) => eventWorth(i, P, items)), [20, 10, 10, 40]);
 });

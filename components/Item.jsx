@@ -3,8 +3,10 @@
 import { useMemo, useState } from 'react';
 import { Apple, CalendarPlus, CalendarClock, Pencil, RotateCcw, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { canManage, go, store, useApp, useWorld } from './store.jsx';
-import { Area, Btn, Check2, ColorPick, Confirm, Course, CustomFields, CustomValues, DayPick, Dialog, DoBtn, DoneBox, Ext, Field, Input, NoteEditor, Prop, Seg, Select, Tag, cx } from './ui.jsx';
+import { Area, Btn, Check2, ColorPick, Confirm, Course, CrTag, CustomFields, CustomValues, DayPick, Dialog, DoBtn, DoneBox, Ext, Field, Input, NoteEditor, Prop, Seg, Select, Tag, cx } from './ui.jsx';
 import { DAYS, addDays, diffDays, niceDate, overlaps, relativeDay, weekdayOf } from '../shared/schedule.js';
+import { eventWorth, num, partOf, round1, scoreOf } from '../shared/marks.js';
+import { ruleText } from './Marks.jsx';
 import { googleUrl, makeIcs } from '../shared/calendar.js';
 
 /** Opened from the address #/item/<id>/<date>. `src` is set when a CR opens it from the dashboard. */
@@ -31,6 +33,8 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
   const planned = data.me.study?.rules.find((r) => r.item_id === item.id);
   const done = async (action, payload, ok) => { const r = await act(action, payload, { ok }); if (r) await reload?.(); return r; };
   const c = o.course;
+  const part = task && !mineItem && !grp && c ? partOf(item, w.partsOf(c.id)) : null;
+  const worth = part && eventWorth(item, w.partsOf(c.id), w.src.items.filter((i) => i.course_id === c.id && !i.owner_id && i.repeat !== 'weekly'));
 
   if (sub === 'edit') return <ItemForm item={item} date={o.orig_date} src={src} personal={mineItem} group={grp} semesterId={item.semester_id} onClose={() => setSub(null)} onSaved={() => { reload?.(); onClose(); }} />;
   if (sub === 'move') return <MoveDialog o={o} w={w} onClose={() => setSub(null)} onDone={async (p) => { const r = await done('item.change', { item_id: item.id, date: o.orig_date, action: 'change', ...p }, 'Moved'); if (r) onClose(); }} />;
@@ -51,6 +55,7 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
     )}>
       <div className="item-top">
         <Tag tag={o.tag} />
+        <CrTag cr={w.crOf(item)} />
         {mineItem && <span className="muted">Only you can see this</span>}
         {grp && <a className="tag c-indigo" href={`#/groups/${grp.id}`}>Group {grp.number}</a>}
         {item.group_work && <span className="tag c-indigo"><Users size={13} aria-hidden />Group work{item.group_size ? `, up to ${item.group_size}` : ''}</span>}
@@ -63,7 +68,8 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
         <Prop label="Course">{c && <a className="courselink" href={`#/course/${c.id}`}><Course c={c} long /> <span>{c.code}</span></a>}{item.all_courses && 'All courses of the semester'}</Prop>
         <Prop label="Instructor">{c?.instructor}</Prop>
         <Prop label={t('form.routine.marks.label')}>{item.marks}</Prop>
-        <Prop label={t('form.routine.chapter_ids.label')}>{item.chapter_ids.length ? <ul className="plain">{item.chapter_ids.map((x) => w.chapter.get(x)).filter(Boolean).map((x) => <li key={x.id}>{item.all_courses && <Course c={w.course.get(x.course_id)} />} {x.title}</li>)}</ul> : item.all_courses ? 'Everything in every course' : null}</Prop>
+        <Prop label={t('form.routine.part_id.label')}>{part && <>{part.name}, {round1(part.marks)} of the 100 marks. {part.keep ? (item.best_count ? `${ruleText(part)}.` : 'This one always counts.') : ''} {worth ? `It decides about ${worth}.` : ''}</>}</Prop>
+        <Prop label={t('form.routine.chapter_ids.label')}>{item.chapter_ids.length ? <ul className="plain">{item.chapter_ids.map((x) => w.chapter.get(x)).filter(Boolean).map((x) => <li key={x.id}>{item.all_courses && <Course c={w.course.get(x.course_id)} />} {w.chapterName(x)}{(() => { const l = w.topicsIn(x.id).filter((y) => (item.topic_ids || []).includes(y.id)); return l.length ? <span className="muted">: {l.map((y) => y.title).join(', ')}</span> : null; })()}</li>)}</ul> : item.all_courses ? 'Everything in every course' : null}</Prop>
         <Prop label={t('form.routine.syllabus.label')}>{item.syllabus && <span className="pre">{item.syllabus}</span>}</Prop>
         <Prop label="Link">{item.link && <Ext href={item.link} />}</Prop>
         <CustomValues form={mineItem ? 'personal' : 'routine'} value={item.custom} />
@@ -78,7 +84,7 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
         </div>
       )}
       {!task && own && !o.cancelled && o.date <= today && <div className="attend"><DoneBox o={o} w={w} /><span>{o.tag?.kind === 'class' ? 'I attended this class' : 'Done'}</span></div>}
-      {task && own && <ResultRow key={o.key} o={o} res={res} total={item.marks} act={act} />}
+      {task && own && <ResultRow key={o.key} o={o} res={res} act={act} counted={!!part} />}
       {!task && own && o.date <= today && (
         <>
           {!mineItem && <TopicRow o={o} log={log} w={w} edit={edit} save={(p) => done('log.save', { item_id: item.id, date: o.orig_date, ...p }, 'Topic saved')} />}
@@ -91,13 +97,20 @@ export function ItemDialog({ id, date, mode, src, onClose, reload }) {
   );
 }
 
-function ResultRow({ o, res, total, act }) {
+function ResultRow({ o, res, act, counted }) {
+  const first = scoreOf(res, o.item);
   const [marks, setMarks] = useState(res?.marks || '');
-  const save = (p) => act('result.save', { item_id: o.item_id, date: o.orig_date, done: !!res?.done, marks, ...p });
+  const [of, setOf] = useState(String(first.total ?? ''));
+  const { data } = useApp();
+  const too = num(marks) !== null && num(of) !== null && num(marks) > num(of);
+  const save = (p) => act('result.save', { item_id: o.item_id, date: o.orig_date, done: !!res?.done, marks, out_of: num(of) === num(o.item.marks) ? '' : of, ...p });
+  const leave = () => { if (too || (marks === (res?.marks || '') && of === String(first.total ?? ''))) return; save(marks.trim() ? { done: true } : {}); };
   return (
     <div className="result">
       <Check2 checked={res?.done} onChange={(done) => save({ done })}>{o.tag.kind === 'deadline' ? 'Submitted' : 'Finished'}</Check2>
-      <label className="inline">Marks I got <input className="input tiny" value={marks} inputMode="decimal" onChange={(e) => setMarks(e.target.value)} onBlur={() => marks !== (res?.marks || '') && save({ marks })} />{total && <span className="muted">out of {total}</span>}</label>
+      <label className="inline">Marks I got <input className="input tiny" value={marks} inputMode="decimal" onChange={(e) => setMarks(e.target.value)} onBlur={leave} /></label><label className="inline">out of <input className="input tiny" value={of} inputMode="decimal" onChange={(e) => setOf(e.target.value)} onBlur={leave} /></label>
+      {too && <span className="late">More than the total</span>}
+      {counted && data.courses.some((c) => c.id === o.course_id) && <a href={`#/marks/${o.course_id}`}>See where I stand</a>}
     </div>
   );
 }
@@ -110,7 +123,7 @@ export function TopicRow({ o, log, w, edit, save }) {
   return (
     <div className="topic">
       <Field k="form.note.topic"><Input value={topic} onChange={setTopic} /></Field>
-      {!!chapters.length && <Field label="Chapter" tip="Links this class to the syllabus."><Select value={ch} onChange={setCh} empty="Not linked" options={chapters.map((c) => [c.id, c.title])} /></Field>}
+      {!!chapters.length && <Field label="Chapter" tip="Links this class to the syllabus."><Select value={ch} onChange={setCh} empty="Not linked" options={chapters.map((c) => [c.id, w.chapterName(c)])} /></Field>}
       {dirty && <DoBtn kind="primary" run={() => save({ topic, chapter_id: ch })}>Save topic</DoBtn>}
     </div>
   );
@@ -220,7 +233,7 @@ export function ItemForm({ item, date, personal: own, group, semesterId, src, pr
   const tags = group ? data.tags.filter((x) => !x.owner_id && x.kind !== 'class') : personal ? [...data.tags.filter((x) => x.owner_id), ...data.tags.filter((x) => !x.owner_id)] : data.tags.filter((x) => !x.owner_id);
   const past = item?.repeat === 'weekly' && !!w.occ(addDays(today, -200), addDays(today, -1)).find((x) => x.item_id === item.id);
   const [v, set] = useState(() => item ? { ...item, weekdays: item.weekday === null ? [] : [item.weekday] } : {
-    tag_id: (group ? tags.find((x) => x.name === 'Group') || tags[0] : personal ? data.tags.find((x) => x.owner_id) || tags.find((x) => x.kind === 'other') : tags.find((x) => x.kind === 'class'))?.id ?? tags[0]?.id, course_id: group?.course_id ?? null, repeat: 'once', weekdays: [], date: date || today, start_time: '', end_time: '', room: '', chapter_ids: [], custom: {}, all_courses: false, group_work: false, group_size: '', syllabus: '', ...preset,
+    tag_id: (group ? tags.find((x) => x.name === 'Group') || tags[0] : personal ? data.tags.find((x) => x.owner_id) || tags.find((x) => x.kind === 'other') : tags.find((x) => x.kind === 'class'))?.id ?? tags[0]?.id, course_id: group?.course_id ?? null, repeat: 'once', weekdays: [], date: date || today, start_time: '', end_time: '', room: '', chapter_ids: [], topic_ids: [], part_id: null, best_count: true, custom: {}, all_courses: false, group_work: false, group_size: '', syllabus: '', ...preset,
   });
   const [scope, setScope] = useState(past ? 'from' : 'all');
   const [from, setFrom] = useState(date && date > today ? date : today);
@@ -234,12 +247,16 @@ export function ItemForm({ item, date, personal: own, group, semesterId, src, pr
   const tag = data.tags.find((x) => x.id === v.tag_id);
   const chapters = w.src.chapters.filter((c) => v.all_courses || c.course_id === v.course_id);
   const courses = w.src.courses;
+  const task = tag?.kind === 'exam' || tag?.kind === 'deadline';
+  const parts = !personal && task && v.course_id ? w.partsOf(v.course_id).filter((p) => p.kind !== 'attendance') : [];
+  const auto = parts.length ? partOf({ ...v, part_id: null }, parts) : null;
+  const part = parts.find((p) => p.id === v.part_id) || auto;
   const inFinals = !sem?.finals_from || !v.date || (v.date >= sem.finals_from && v.date <= (sem.finals_until || sem.finals_from));
 
   const pickTag = (id) => {
     const n = data.tags.find((x) => x.id === id);
     const viva = !personal && n.name.toLowerCase() === 'viva';
-    set((s) => ({ ...s, tag_id: id, ...(viva && !item ? { all_courses: true, course_id: null, chapter_ids: [], date: sem?.finals_from && sem.finals_from >= today ? sem.finals_from : s.date } : { all_courses: n.kind === 'exam' ? s.all_courses : false }), repeat: item ? s.repeat : n.kind === 'class' ? 'weekly' : n.kind === 'exam' || n.kind === 'deadline' ? 'once' : s.repeat }));
+    set((s) => ({ ...s, tag_id: id, ...(viva && !item ? { all_courses: true, course_id: null, chapter_ids: [], topic_ids: [], part_id: null, date: sem?.finals_from && sem.finals_from >= today ? sem.finals_from : s.date } : { all_courses: n.kind === 'exam' ? s.all_courses : false }), repeat: item ? s.repeat : n.kind === 'class' ? 'weekly' : n.kind === 'exam' || n.kind === 'deadline' ? 'once' : s.repeat }));
   };
   const clash = useMemo(() => {
     if (!v.start_time || !v.end_time || v.start_time >= v.end_time) return [];
@@ -268,7 +285,7 @@ export function ItemForm({ item, date, personal: own, group, semesterId, src, pr
             {personal && !group && <button type="button" className="tag add" onClick={() => setNewTag(true)}>New tag</button>}
           </div>
         </Field>
-        {!group && <Field k={k('course_id')} wide={!shown('title')}><Select value={v.all_courses ? 'all' : v.course_id} empty onChange={(id) => { if (id === 'all') { set((s) => ({ ...s, all_courses: true, course_id: null, chapter_ids: [] })); return; } const c = w.course.get(id); set((s) => ({ ...s, all_courses: false, course_id: id, chapter_ids: [], room: s.room || c?.room || '' })); }} options={[...(!personal && tag?.kind === 'exam' ? [['all', 'All courses (one exam for every course)']] : []), ...courses.map((c) => [c.id, [c.code, c.title].filter(Boolean).join(' ')])]} /></Field>}
+        {!group && <Field k={k('course_id')} wide={!shown('title')}><Select value={v.all_courses ? 'all' : v.course_id} empty onChange={(id) => { if (id === 'all') { set((s) => ({ ...s, all_courses: true, course_id: null, chapter_ids: [], topic_ids: [], part_id: null })); return; } const c = w.course.get(id); set((s) => ({ ...s, all_courses: false, course_id: id, chapter_ids: [], topic_ids: [], part_id: null, room: s.room || c?.room || '' })); }} options={[...(!personal && tag?.kind === 'exam' ? [['all', 'All courses (one exam for every course)']] : []), ...courses.map((c) => [c.id, [c.code, c.title].filter(Boolean).join(' ')])]} /></Field>}
         {shown('title') && <Field k={k('title')} need={req('title')}><Input value={v.title} onChange={up('title')} maxLength={160} /></Field>}
         {!personal && tag?.groupable && <Field k={k('group_work')} group roomy><Seg value={!!v.group_work} onChange={up('group_work')} options={[[false, 'Single'], [true, 'Group']]} /></Field>}
         {!personal && tag?.groupable && v.group_work && <Field k={k('group_size')}><Input type="number" min={2} max={60} value={v.group_size} onChange={up('group_size')} /></Field>}
@@ -277,6 +294,8 @@ export function ItemForm({ item, date, personal: own, group, semesterId, src, pr
         <Field k={k('start_time')} need={v.repeat === 'weekly' || req('start_time')}><Input type="time" value={v.start_time} onChange={up('start_time')} /></Field>
         <Field k={k('end_time')} need={v.repeat === 'weekly' || req('end_time')}><Input type="time" value={v.end_time} onChange={up('end_time')} /></Field>
         {shown('room') && <Field k={k('room')} need={req('room')} wide><Input value={v.room} onChange={up('room')} maxLength={80} /></Field>}
+        {!!parts.length && shown('part_id') && <Field k={k('part_id')}><Select value={v.part_id} onChange={up('part_id')} empty={auto ? `${auto.name} (from the tag)` : 'Not in the outline'} options={parts.map((p) => [p.id, `${p.name}, ${round1(p.marks)} marks`])} /></Field>}
+        {!!parts.length && part && part.kind !== 'final' && shown('best_count') && <Field k={k('best_count')} group>{part.keep ? <Check2 checked={v.best_count !== false} onChange={up('best_count')}>{ruleText(part)}</Check2> : <p className="muted small">{part.name} has no best count rule in the course outline, so this one always counts.</p>}</Field>}
         {hasCustom && <CustomFields form={form} tagId={v.tag_id} value={v.custom} onChange={up('custom')} />}
         {past && v.repeat === 'weekly' && (
           <Field k={k('apply_from')} wide group>
@@ -285,7 +304,7 @@ export function ItemForm({ item, date, personal: own, group, semesterId, src, pr
         )}
         {!open && !!extras.length && <div className="field wide"><button type="button" className="linkish" onClick={() => setMore(true)}>Add {extras.slice(0, 3).map((f) => t(k(f) + '.label').toLowerCase()).join(', ')} or more</button></div>}
         {open && <>
-          {extras.includes('chapter_ids') && <Field k={k('chapter_ids')} wide group><div className="chapterpick">{chapters.map((c) => <Check2 key={c.id} checked={v.chapter_ids.includes(c.id)} onChange={(on) => up('chapter_ids')(on ? [...v.chapter_ids, c.id] : v.chapter_ids.filter((x) => x !== c.id))}>{v.all_courses && <Course c={w.course.get(c.course_id)} />} {c.title}</Check2>)}</div>{v.all_courses && !v.chapter_ids.length && <p className="muted small">Nothing ticked means everything in every course.</p>}</Field>}
+          {extras.includes('chapter_ids') && <Field k={k('chapter_ids')} wide group><div className="chapterpick">{chapters.map((c) => { const on = v.chapter_ids.includes(c.id); const tp = w.topicsIn(c.id); return <div key={c.id} className={on && tp.length ? 'withtopics' : ''}><Check2 checked={on} onChange={(yes) => set((s) => ({ ...s, chapter_ids: yes ? [...s.chapter_ids, c.id] : s.chapter_ids.filter((x) => x !== c.id), topic_ids: (s.topic_ids || []).filter((x) => yes || !tp.some((y) => y.id === x)) }))}>{v.all_courses && <Course c={w.course.get(c.course_id)} />} {w.chapterName(c)}</Check2>{on && !!tp.length && <div className="pc-topics" role="group" aria-label={`${t(k('topic_ids') + '.label')}: ${c.title}`}>{tp.map((y) => { const yes = (v.topic_ids || []).includes(y.id); return <button type="button" key={y.id} aria-pressed={yes} onClick={() => up('topic_ids')(yes ? v.topic_ids.filter((x) => x !== y.id) : [...(v.topic_ids || []), y.id])}>{y.title}</button>; })}</div>}</div>; })}</div>{!personal && v.chapter_ids.some((x) => w.topicsIn(x).length) && <p className="muted small">{t(k('topic_ids') + '.tip')}</p>}{v.all_courses && !v.chapter_ids.length && <p className="muted small">Nothing ticked means everything in every course.</p>}</Field>}
           {extras.includes('syllabus') && <Field k={k('syllabus')} wide><Area value={v.syllabus} onChange={up('syllabus')} /></Field>}
           {extras.includes('marks') && <Field k={k('marks')} need={req('marks')}><Input value={v.marks} onChange={up('marks')} /></Field>}
           {extras.includes('link') && <Field k={k('link')} need={req('link')}><Input type="url" value={v.link} onChange={up('link')} /></Field>}

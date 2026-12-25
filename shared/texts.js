@@ -22,7 +22,10 @@ const FIELDS = {
     from_date: ['First class', '', 'Leave it empty to follow the semester dates.'],
     until_date: ['Last class', '', 'Leave it empty to follow the semester dates.'],
     chapter_ids: ['Syllabus', '', 'The chapters this covers. The study planner spreads them over the days before.'],
-    marks: ['Marks', 'e.g. 20', 'Total marks.'],
+    topic_ids: ['Topics', '', 'Tick topics to narrow a chapter down. With none ticked, the whole chapter counts.'],
+    marks: ['Marks', 'e.g. 20', 'Total marks. The study plan gives more time to exams that decide more marks.'],
+    part_id: ['Counts towards', 'Chosen from the tag', 'The part of the course outline these marks go into.'],
+    best_count: ['Best count', '', 'Tick it if this one may be dropped when it is among the worst. Untick it if it always counts.'],
     link: ['Link', 'https://', 'A question bank, a Drive folder or a meeting link.'],
     details: ['Details', 'Anything students should know or bring', 'Shown when someone opens this entry.'],
     syllabus: ['More syllabus', 'One topic per line', 'For topics that are not in the chapter list. The study planner spreads each line over the days before, like a chapter.'],
@@ -43,6 +46,7 @@ const FIELDS = {
     from_date: ['First time', '', 'Leave it empty to start now.'],
     until_date: ['Last time', '', 'Leave it empty to keep it going.'],
     chapter_ids: ['Syllabus', '', 'The chapters it covers.'],
+    topic_ids: ['Topics', '', 'Tick topics to narrow a chapter down. With none ticked, the whole chapter counts.'],
     marks: ['Marks', 'e.g. 20', 'Total marks, if any.'],
     link: ['Link', 'https://', 'A page or a meeting link.'],
     details: ['Details', 'A note to yourself', 'Shown when you open this entry.'],
@@ -73,8 +77,47 @@ const FIELDS = {
     note: ['Note', 'e.g. Only for chapters 3 to 5', 'What it is for.'],
   },
   'form.chapter': {
-    title: ['Chapter', 'One per line to add many', 'Paste a whole syllabus. Each line becomes a chapter.'],
-    topics: ['Topics', 'What is inside the chapter', 'Shown under the chapter on the course page.'],
+    title: ['Chapter', '1. Risk and return\n- Beta\n- CAPM\n2. Bond valuation', 'Paste a whole syllabus. Each line becomes a chapter. Lines that begin with a dash become topics of the chapter above.'],
+    number: ['Chapter number', 'e.g. 5', 'As printed in the book.'],
+    book_id: ['Book', 'No book chosen', 'Which book this chapter is in.'],
+    pages: ['Pages', 'e.g. 140 to 172', 'Shown in the study plan, so nobody has to look it up.'],
+    topics: ['Topics', 'One topic per line', 'Students tick topics off one by one, and the study plan names them.'],
+  },
+  'form.outline': {
+    name: ['Part', 'e.g. Class tests', 'What the marks are for.'],
+    marks: ['Marks', 'e.g. 15', 'How many of the 100 marks this part is worth.'],
+    kind: ['Comes from', '', 'Attendance is worked out from the classes attended. The final is what students still need marks in.'],
+    tag_ids: ['Tags', '', 'Exams and assignments with these tags count here by themselves.'],
+    keep: ['Best count', '', 'Only the best ones count and the worst are dropped.'],
+    total_classes: ['Classes in the semester', 'e.g. 28', 'Used to work out how many classes a student has to attend.'],
+  },
+  'form.marks': {
+    held: ['Classes held so far', '', 'Take it from the attendance sheet if you have not ticked every class.'],
+    attended: ['Classes I attended', '', 'Ticks you add after today are counted on top.'],
+    expect: ['For work without marks, expect', '', 'Used until the real marks are in. Left alone, it follows your average.'],
+    target: ['Grade I want', '', 'Decides which courses need the most study.'],
+    past_credit: ['Credits before this semester', 'e.g. 60', 'For your CGPA.'],
+    past_gpa: ['CGPA before this semester', 'e.g. 3.45', 'For your CGPA.'],
+  },
+  'form.plan': {
+    name: ['Name', 'e.g. Mid-term week', 'Shown in your list of plans.'],
+    from: ['First day', '', 'The plan starts here.'],
+    until: ['Last day', '', 'The plan ends here.'],
+    days: ['Days', '', 'The days of the week you study.'],
+    hours: ['Hours', '', 'Sessions go into these hours, around your classes and your own routine.'],
+    minutes: ['Each day', '', 'How long you study on each of these days.'],
+    order: ['Order', '', 'Mixed keeps every course moving. One after another finishes a course first.'],
+    courses: ['What to study', '', 'A heavier course or chapter gets more of the time. Finished topics are left out.'],
+  },
+  'form.mail': {
+    to: ['To', 'Search by name or class ID', 'People in your semester. Someone new has to accept your first mail.'],
+    subject: ['Subject', 'What it is about', 'Shown in the list.'],
+    body: ['Message', 'Write your mail', 'Only the people you send it to see it in the app.'],
+  },
+  'form.post': {
+    title: ['Title', 'e.g. Survey link, Meeting at 5', 'What the group should know.'],
+    body: ['More', 'Optional', 'Shown under the title.'],
+    links: ['Links', 'https://docs.google.com/document/…', 'A shared document, sheet, form or meeting.'],
   },
   'form.todo': {
     title: ['To-do', 'e.g. Print the assignment', 'Press Enter to add it.'],
@@ -115,7 +158,6 @@ const FIELDS = {
     item_id: ['For', 'All group work in this course', 'Pick one assignment if groups change each time.'],
     name: ['Group name', 'Optional', 'The number is given by itself. The CR can change it.'],
     max_size: ['Most members', '', 'Nobody can join once the group is full.'],
-    chat_days: ['Delete chat after', '', 'Group messages older than this are deleted from every member\'s device.'],
   },
   'form.prep': {
     due: ['Work is due', '', 'The nights are placed just before this day.'],
@@ -173,8 +215,16 @@ const TEXTS = {
   'announcements.tip': 'From your CR and the SuperUser.',
   'groups.title': 'Groups',
   'groups.tip': 'For assignments, term papers and presentations done together.',
-  'chat.title': 'Chat',
-  'chat.tip': 'Messages are kept on your device, not on the server. A message waits on the server only until the other person\'s device has it.',
+  'groups.posts': 'Group announcements',
+  'groups.posts.tip': 'Anyone in the group can add what the others should know.',
+  'mail.title': 'Mail',
+  'mail.tip': 'Write to people in your semester. Mail is kept on the server, so you can read it on any device.',
+  'marks.title': 'Marks',
+  'marks.tip': 'Your marks, attendance and what you still need. Only you can see this.',
+  'marks.needed': 'Courses that need you most',
+  'marks.needed.tip': 'Sorted by the share of the final you need for the grade you want.',
+  'plan.title': 'Plan builder',
+  'plan.tip': 'A plan of your own, beside the automatic rules: you pick the courses, chapters, topics, hours and weights.',
   'journal.title': 'Study journal',
   'types.title': 'How do you study each course?',
   'types.body': 'Study time is split into reading and math practice to match.',
@@ -189,7 +239,7 @@ const TEXTS = {
 
 export const DEFAULT_TEXTS = {};
 export const TEXT_GROUPS = [];
-const NAMES = { 'form.auth': 'Sign in and sign up', 'form.routine': 'Routine dialog', 'form.personal': 'Personal routine dialog', 'form.course': 'Course form', 'form.book': 'Book form', 'form.chapter': 'Chapter form', 'form.todo': 'To-do form', 'form.session': 'Study session form', 'form.study': 'Study plan settings', 'form.note': 'Class notes', 'form.notice': 'Announcement form', 'form.file': 'File form', 'form.group': 'Group form', 'form.prep': 'Group night prep', 'form.journal': 'Study journal', 'form.holiday': 'Days off form' };
+const NAMES = { 'form.auth': 'Sign in and sign up', 'form.routine': 'Routine dialog', 'form.personal': 'Personal routine dialog', 'form.course': 'Course form', 'form.book': 'Book form', 'form.chapter': 'Chapter form', 'form.outline': 'Course outline', 'form.marks': 'Marks page', 'form.plan': 'Plan builder', 'form.mail': 'Mail form', 'form.post': 'Group announcement form', 'form.todo': 'To-do form', 'form.session': 'Study session form', 'form.study': 'Study plan settings', 'form.note': 'Class notes', 'form.notice': 'Announcement form', 'form.file': 'File form', 'form.group': 'Group form', 'form.prep': 'Group night prep', 'form.journal': 'Study journal', 'form.holiday': 'Days off form' };
 for (const [g, fields] of Object.entries(FIELDS)) {
   const rows = [];
   for (const [f, [label, hint, tip]] of Object.entries(fields)) {
@@ -201,4 +251,4 @@ TEXT_GROUPS.push({ id: 'screens', name: 'Screen titles and messages', rows: Obje
 Object.assign(DEFAULT_TEXTS, TEXTS);
 export const FORM_FIELDS = Object.fromEntries(['routine', 'personal', 'course'].map((f) => [f, Object.keys(FIELDS[`form.${f}`])]));
 // Fields the app cannot work without: they can be reworded, not hidden.
-export const FIXED_FIELDS = ['tag_id', 'course_id', 'repeat', 'weekdays', 'date', 'start_time', 'end_time', 'apply_from', 'semester_id', 'kind', 'track_id', 'color', 'group_work', 'study_type'];
+export const FIXED_FIELDS = ['tag_id', 'course_id', 'repeat', 'weekdays', 'date', 'start_time', 'end_time', 'apply_from', 'semester_id', 'kind', 'track_id', 'color', 'group_work', 'study_type', 'topic_ids'];

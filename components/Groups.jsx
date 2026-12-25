@@ -1,12 +1,11 @@
 'use client';
 // Groups for assignments, term papers and presentations.
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, CalendarPlus, Check, Crown, MessageCircle, Moon, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
-import { canManage, go, rpc, useApp, useWorld } from './store.jsx';
-import { Area, Btn, Check2, Course, Dialog, DoBtn, Empty, EventName, Field, Input, Num, Page, Section, Select, Times, cx, useAsk } from './ui.jsx';
+import { ArrowLeft, CalendarPlus, Check, Crown, Megaphone, Moon, Pencil, Pin, PinOff, Plus, Trash2, UserPlus, X } from 'lucide-react';
+import { canManage, go, rpc, store, useApp, usePeople, useWorld } from './store.jsx';
+import { Area, Btn, Check2, Course, Dialog, DoBtn, Empty, EventName, Field, Input, LinkButtons, LinkRows, Num, Page, Section, Seg, Select, Times, cx, useAsk } from './ui.jsx';
 import { addDays, niceDate, relativeDay } from '../shared/schedule.js';
 import { ItemForm } from './Item.jsx';
-import { useChat, usePeople } from './Chat.jsx';
 
 const members = (g) => g.members.filter((m) => m.status === 'member');
 const title = (g) => `Group ${g.number}${g.name ? `, ${g.name}` : ''}`;
@@ -36,7 +35,7 @@ export default function Groups({ id, extra }) {
   const byCourse = data.courses.map((c) => ({ c, l: shown.filter((g) => g.course_id === c.id) })).filter((x) => x.l.length);
   return (
     <Page title={t('groups.title')} tip={t('groups.tip')} actions={<Btn kind="primary" icon={Plus} disabled={!data.courses.length} onClick={() => setMake({})}>Make a group</Btn>}>
-      {invites.map((g) => <section key={g.id} className="chatreq"><p><b>{g.members.find((m) => m.user_id === g.leader_id)?.name || 'A group'}</b> invites you to {title(g)} <Course c={w.course.get(g.course_id)} /></p><div className="row-actions"><DoBtn kind="primary" icon={Check} run={async () => { if (await act('group.answer', { id: g.id, ok: true }, { ok: `You joined ${title(g)}` })) go(`groups/${g.id}`); }}>Join</DoBtn><DoBtn icon={X} run={() => act('group.answer', { id: g.id, ok: false })}>No, thanks</DoBtn></div></section>)}
+      {invites.map((g) => <section key={g.id} className="askbox"><p><b>{g.members.find((m) => m.user_id === g.leader_id)?.name || 'A group'}</b> invites you to {title(g)} <Course c={w.course.get(g.course_id)} /></p><div className="row-actions"><DoBtn kind="primary" icon={Check} run={async () => { if (await act('group.answer', { id: g.id, ok: true }, { ok: `You joined ${title(g)}` })) go(`groups/${g.id}`); }}>Join</DoBtn><DoBtn icon={X} run={() => act('group.answer', { id: g.id, ok: false })}>No, thanks</DoBtn></div></section>)}
       {!!work.length && <Section title="Group work coming up"><div className="list">{work.map((o) => { const g = has(o); return <div key={o.key} className={cx('gwork', 'c-' + w.colour(o))}><a href={`#/item/${o.item_id}/${o.orig_date}`}><b><EventName o={o} w={w} /></b><small>{niceDate(o.date)}, {relativeDay(o.date, today).toLowerCase()}{o.item.group_size ? `, up to ${o.item.group_size} people` : ''}</small></a>{g ? <Btn onClick={() => go(`groups/${g.id}`)}>{`Group ${g.number}`}</Btn> : <Btn kind="primary" onClick={() => setMake({ course_id: o.course_id, item_id: o.item_id })}>Make a group</Btn>}</div>; })}</div></Section>}
       <Section title="My groups">
         {!mine.length && <Empty>You are not in a group yet. Make one, or ask to join one below.</Empty>}
@@ -54,7 +53,7 @@ export default function Groups({ id, extra }) {
 function GroupDialog({ g, onClose, onSaved }) {
   const { data, act } = useApp();
   const w = useWorld();
-  const [v, set] = useState({ course_id: null, item_id: null, name: '', max_size: 5, chat_days: 7, ...g });
+  const [v, set] = useState({ course_id: null, item_id: null, name: '', max_size: 5, ...g });
   const [error, setError] = useState('');
   const up = (k) => (x) => { setError(''); set({ ...v, [k]: x }); };
   const items = data.items.filter((i) => i.group_work && i.course_id === v.course_id);
@@ -68,7 +67,6 @@ function GroupDialog({ g, onClose, onSaved }) {
         {!g.id && !!items.length && <Field k="form.group.item_id" wide><Select empty value={v.item_id} onChange={up('item_id')} options={items.map((i) => [i.id, `${i.title || w.tag.get(i.tag_id)?.name}${i.date ? `, ${niceDate(i.date)}` : ''}`])} /></Field>}
         <Field k="form.group.name" wide><Input value={v.name} onChange={up('name')} maxLength={60} /></Field>
         <Field k="form.group.max_size" group>{item?.group_size && !g.id ? <span>{item.group_size}, set by the CR</span> : <Num label="Most members" value={v.max_size} min={2} max={60} onChange={up('max_size')} unit="people" />}</Field>
-        <Field k="form.group.chat_days" group><Num label="Delete chat after" value={v.chat_days} min={1} max={90} onChange={up('chat_days')} unit="days" /></Field>
       </div>
       {!g.id && <p className="muted small">You become the leader. You can hand it over later.</p>}
     </Dialog>
@@ -78,7 +76,6 @@ function GroupDialog({ g, onClose, onSaved }) {
 function OneGroup({ id, reload }) {
   const { data, act, today } = useApp();
   const w = useWorld();
-  const chat = useChat();
   const g = data.groups.find((x) => x.id === id);
   const [dlg, setDlg] = useState(null);
   const [ask, setAsk] = useAsk();
@@ -91,12 +88,13 @@ function OneGroup({ id, reload }) {
   const soon = w.occ(addDays(today, -7), addDays(today, 150)).filter((o) => o.group_id === g.id || (o.item.group_work && o.course_id === g.course_id && (!g.item_id || g.item_id === o.item_id)));
   const due = soon.find((o) => o.item.group_work && o.date > today);
   const do_ = async (a, p, ok) => { const r = await act(a, { id: g.id, ...p }, { ok }); if (r) reload(); return r; };
-  const leave = () => setAsk({ title: `Leave ${title(g)}?`, body: members(g).length === 1 ? 'You are the only member, so the group is deleted.' : lead ? 'The next member becomes the leader. The group chat is deleted from your device.' : 'The group chat is deleted from your device.', yes: 'Leave group', onYes: async () => { if (await do_('group.remove', {})) go('groups'); } });
+  const leave = () => setAsk({ title: `Leave ${title(g)}?`, body: members(g).length === 1 ? 'You are the only member, so the group is deleted.' : lead ? 'The next member becomes the leader.' : 'You no longer see its announcements and deadlines.', yes: 'Leave group', onYes: async () => { if (await do_('group.remove', {})) go('groups'); } });
   return (
     <div className={cx('page', c && 'c-' + c.color)}>
-      <header className="course-head"><Btn icon={ArrowLeft} tip="All groups" onClick={() => go('groups')} /><div><small><Course c={c} long /></small><h1>{title(g)}</h1></div><Btn kind="primary" icon={MessageCircle} onClick={() => go(`chat/g${g.id}`)}>{`Group chat${chat.unread('g' + g.id) ? ` (${chat.unread('g' + g.id)})` : ''}`}</Btn></header>
+      <header className="course-head"><Btn icon={ArrowLeft} tip="All groups" onClick={() => go('groups')} /><div><small><Course c={c} long /></small><h1>{title(g)}</h1></div></header>
       <div className="desk">
         <div>
+          <Posts g={g} lead={lead} c={c} />
           <Section title="Shared deadlines and work" tip="Everyone in the group has these in their routine." actions={lead && <><Btn icon={CalendarPlus} onClick={() => setDlg('item')}>Add for the group</Btn><Btn icon={Moon} onClick={() => setDlg('prep')}>Night prep</Btn></>}>
             {!soon.length && <Empty>{lead ? 'Nothing yet. Add a deadline or meeting, or plan night prep.' : 'Nothing yet. The leader can add deadlines, meetings and night prep.'}</Empty>}
             <div className="list">{soon.map((o) => <a key={o.key} className={cx('gwork', 'c-' + w.colour(o), o.date < today && 'pastwork')} href={`#/item/${o.item_id}/${o.orig_date}`}><span><b>{o.group_id ? o.title || o.tag?.name : <EventName o={o} w={w} />}</b><small>{niceDate(o.date)}, <Times date={o.date} start={o.start} end={o.end} />{o.item.details && `. ${o.item.details.split('\n')[0]}`}</small></span><span className={cx('tag', 'c-' + (o.group_id ? 'indigo' : o.tag?.color))}>{o.group_id ? 'Group' : o.tag?.name}</span></a>)}</div>
@@ -108,8 +106,7 @@ function OneGroup({ id, reload }) {
             {members(g).map((m) => <div key={m.user_id} className="gperson"><span><b>{m.name}</b><small>{m.class_id}</small></span>{m.user_id === g.leader_id && <span className="state amber"><Crown size={14} aria-hidden /> Leader</span>}{lead && m.user_id !== me && <><Btn icon={Crown} tip={`Make ${m.nickname} the leader`} onClick={() => setAsk({ title: `Make ${m.name} the leader?`, body: 'You stay a member.', yes: 'Hand over', danger: false, onYes: () => do_('group.leader', { user_id: m.user_id }) })} /><Btn icon={X} tip={`Remove ${m.nickname}`} onClick={() => setAsk({ title: `Remove ${m.name} from the group?`, yes: 'Remove', onYes: () => do_('group.remove', { user_id: m.user_id }) })} /></>}</div>)}
             {invited.map((m) => <div key={m.user_id} className="gperson dim"><span><b>{m.name}</b><small>Invited</small></span>{lead && <Btn icon={X} tip="Take back" onClick={() => do_('group.remove', { user_id: m.user_id })} />}</div>)}
           </Section>
-          <p className="muted small">Chat messages are deleted after {g.chat_days} {g.chat_days === 1 ? 'day' : 'days'}.</p>
-          <div className="row-actions">{lead && <Btn icon={Pencil} onClick={() => setDlg('edit')}>Group settings</Btn>}<Btn kind="quiet" onClick={leave}>Leave group</Btn>{lead && <Btn kind="quiet" icon={Trash2} onClick={() => setAsk({ title: `Delete ${title(g)}?`, body: 'Its deadlines, night prep and chat are removed for every member.', yes: 'Delete group', onYes: async () => { if (await do_('group.delete', {})) go('groups'); } })}>Delete</Btn>}</div>
+          <div className="row-actions">{lead && <Btn icon={Pencil} onClick={() => setDlg('edit')}>Group settings</Btn>}<Btn kind="quiet" onClick={leave}>Leave group</Btn>{lead && <Btn kind="quiet" icon={Trash2} onClick={() => setAsk({ title: `Delete ${title(g)}?`, body: 'Its announcements, deadlines and night prep are removed for every member.', yes: 'Delete group', onYes: async () => { if (await do_('group.delete', {})) go('groups'); } })}>Delete</Btn>}</div>
         </aside>
       </div>
       {dlg === 'edit' && <GroupDialog g={g} onClose={() => setDlg(null)} onSaved={() => { setDlg(null); reload(); }} />}
@@ -118,6 +115,59 @@ function OneGroup({ id, reload }) {
       {dlg === 'prep' && <Prep g={g} due={due?.date} has={soon.some((o) => o.item.prep && o.date >= today)} onClose={() => setDlg(null)} act={do_} />}
       {ask}
     </div>
+  );
+}
+/** What members tell each other, under the name of the person who wrote it. */
+function Posts({ g, lead }) {
+  const { data, act, t, say } = useApp();
+  const [list, set] = useState(null);
+  const [by, setBy] = useState(store.get('posts.by') || 'person');
+  const [edit, setEdit] = useState(null);
+  const [ask, setAsk] = useAsk();
+  const me = data.me.id;
+  const load = useCallback(async () => { try { set((await rpc('group.posts', { id: g.id })).result.posts); } catch (e) { say(e.message, true); } }, [g.id, say]);
+  const news = data.notifications.filter((n) => n.link === `groups/${g.id}`).length;
+  useEffect(() => { load(); }, [load, news]);
+  const day = (s) => niceDate(new Date(s).toLocaleDateString('en-CA', { timeZone: data.app.tz }));
+  const row = (p, named) => (
+    <article key={p.id} className={cx('post', p.pinned && 'pinned')}>
+      <header>{p.pinned && <Pin size={15} aria-label="Pinned" />}<b>{p.title}</b><span className="mini-actions">{lead && <DoBtn icon={p.pinned ? PinOff : Pin} tip={p.pinned ? 'Unpin' : 'Pin to the top'} run={async () => { await act('group.post', { id: p.id, pin: !p.pinned }); await load(); }} />}{p.user_id === me && <Btn icon={Pencil} tip="Edit" onClick={() => setEdit(p)} />}{(p.user_id === me || lead) && <Btn icon={Trash2} tip="Delete" onClick={() => setAsk({ title: `Delete ${p.title}?`, yes: 'Delete', onYes: async () => { await act('group.post.delete', { id: p.id }, { ok: 'Deleted' }); await load(); } })} />}</span></header>
+      {p.body && <p className="pre">{p.body}</p>}
+      <LinkButtons links={p.links} />
+      <small className="muted">{named && `${p.nickname}, `}{day(p.created_at)}{p.updated_at && ', edited'}</small>
+    </article>
+  );
+  const top = (list || []).filter((p) => p.pinned);
+  const rest = (list || []).filter((p) => !p.pinned);
+  const people = [...new Map(rest.map((p) => [p.user_id, p])).values()].map((p) => ({ id: p.user_id, name: p.name, role: p.user_id === g.leader_id && 'Leader', l: rest.filter((x) => x.user_id === p.user_id) }));
+  return (
+    <Section title={t('groups.posts')} tip={t('groups.posts.tip')} actions={<Btn kind="primary" icon={Megaphone} onClick={() => setEdit({})}>Add</Btn>}>
+      {rest.length > 1 && <div className="bar"><Seg label="Group by" value={by} onChange={(v) => { setBy(v); store.set('posts.by', v); }} options={[['person', 'By person'], ['new', 'Newest first']]} /></div>}
+      {!list && <p className="muted">Loading</p>}
+      {list && !list.length && <Empty>Nothing yet. Share a link, a decision or a meeting time.</Empty>}
+      {!!top.length && <div className="posts">{top.map((p) => row(p, true))}</div>}
+      {by === 'new' ? <div className="posts">{rest.map((p) => row(p, true))}</div> : people.map((x) => <div key={x.id} className="posts person"><h3><span className="face c-slate">{x.name.slice(0, 1)}</span>{x.name}{x.role && <span className="state amber">{x.role}</span>}<span className="muted">{x.l.length}</span></h3>{x.l.map((p) => row(p))}</div>)}
+      {edit && <PostDialog g={g} p={edit} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await load(); }} />}
+      {ask}
+    </Section>
+  );
+}
+function PostDialog({ g, p, onClose, onSaved }) {
+  const { act, t } = useApp();
+  const [v, set] = useState({ title: '', body: '', notify: true, ...p, links: p.links || [] });
+  const [error, setError] = useState('');
+  const up = (k) => (x) => { setError(''); set({ ...v, [k]: x }); };
+  const save = async () => { const r = await act('group.post', { ...v, pin: undefined, group_id: g.id }, { silent: true, ok: p.id ? 'Saved' : 'Added for the group' }); if (r?.error) setError(r.error); else if (r) onSaved(); };
+  return (
+    <Dialog title={p.id ? 'Edit announcement' : `Tell Group ${g.number}`} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><DoBtn kind="primary" run={save}>{p.id ? 'Save' : 'Add'}</DoBtn></>}>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form">
+        <Field k="form.post.title" wide need><Input value={v.title} onChange={up('title')} maxLength={120} /></Field>
+        <Field k="form.post.body" wide><Area rows={5} value={v.body} onChange={up('body')} /></Field>
+        <Field k="form.post.links" wide group><LinkRows value={v.links} onChange={up('links')} hint={t('form.post.links.hint')} /></Field>
+        {!p.id && <div className="field wide"><Check2 checked={v.notify} onChange={up('notify')}>Notify the group</Check2></div>}
+      </div>
+    </Dialog>
   );
 }
 function Invite({ g, c, onClose, act }) {
@@ -164,7 +214,7 @@ export function GroupDesk({ m }) {
       <p className="muted">Groups number themselves. Change a number here, and if another group has it, the two swap.</p>
       {!need.length && <p className="hintbar">No assignment is marked as group work yet. When you add an assignment, term paper or presentation, choose Group.</p>}
       {!list.length && <Empty>No groups yet.</Empty>}
-      {m.courses.map((c) => { const l = list.filter((g) => g.course_id === c.id); return l.length ? <Section key={c.id} title={<Course c={c} long />}><div className="tablewrap"><table className="cards-sm"><thead><tr><th>Number</th><th>Members</th><th>Leader</th><th>For</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{l.map((g) => <tr key={g.id}><td><input className="input tiny" type="number" min={1} defaultValue={g.number} key={g.number} aria-label={`Number of group ${g.number}`} onBlur={(e) => Number(e.target.value) !== g.number && run('group.number', { id: g.id, number: e.target.value }, 'Number changed')} /> {g.name}</td><td>{members(g).map((x) => x.name).join(', ')} <span className="muted">({members(g).length} of {g.max_size})</span></td><td><Select aria-label="Leader" value={g.leader_id} onChange={(user_id) => run('group.leader', { id: g.id, user_id }, 'Leader changed')} options={members(g).map((x) => [x.user_id, x.nickname])} /></td><td>{g.item_id ? w.item.get(g.item_id)?.title || 'One assignment' : 'All group work'}</td><td><Btn icon={Trash2} tip="Delete group" onClick={() => setAsk({ title: `Delete Group ${g.number}?`, body: 'Its deadlines, night prep and chat are removed for every member.', yes: 'Delete group', onYes: () => run('group.delete', { id: g.id }, 'Group deleted') })} /></td></tr>)}</tbody></table></div></Section> : null; })}
+      {m.courses.map((c) => { const l = list.filter((g) => g.course_id === c.id); return l.length ? <Section key={c.id} title={<Course c={c} long />}><div className="tablewrap"><table className="cards-sm"><thead><tr><th>Number</th><th>Members</th><th>Leader</th><th>For</th><th><span className="sr">Actions</span></th></tr></thead><tbody>{l.map((g) => <tr key={g.id}><td><input className="input tiny" type="number" min={1} defaultValue={g.number} key={g.number} aria-label={`Number of group ${g.number}`} onBlur={(e) => Number(e.target.value) !== g.number && run('group.number', { id: g.id, number: e.target.value }, 'Number changed')} /> {g.name}</td><td>{members(g).map((x) => x.name).join(', ')} <span className="muted">({members(g).length} of {g.max_size})</span></td><td><Select aria-label="Leader" value={g.leader_id} onChange={(user_id) => run('group.leader', { id: g.id, user_id }, 'Leader changed')} options={members(g).map((x) => [x.user_id, x.nickname])} /></td><td>{g.item_id ? w.item.get(g.item_id)?.title || 'One assignment' : 'All group work'}</td><td><Btn icon={Trash2} tip="Delete group" onClick={() => setAsk({ title: `Delete Group ${g.number}?`, body: 'Its announcements, deadlines and night prep are removed for every member.', yes: 'Delete group', onYes: () => run('group.delete', { id: g.id }, 'Group deleted') })} /></td></tr>)}</tbody></table></div></Section> : null; })}
       {ask}
     </>
   );

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Pause, Play, Plus, SkipForward } from 'lucide-react';
 import { go, store, useApp, useWorld } from './store.jsx';
 import { Btn, Check2, Dialog, DoBtn, cx } from './ui.jsx';
-import { SessionName } from './Study.jsx';
+import { Covers, SessionName } from './Study.jsx';
 import { partsOf } from '../shared/planner.js';
 import { duration } from '../shared/schedule.js';
 
@@ -107,7 +107,7 @@ export function Focus({ id, onClose }) {
             {mine && !f.over && <Btn kind="big" icon={Plus} onClick={() => setFocus({ ...focusState(), parts: f.parts.map((p, i) => (i === f.i ? { ...p, min: p.min + 5 } : p)) })}>5 min</Btn>}
             {mine && <Btn kind={f.over ? 'primary big' : 'big'} onClick={() => { if (running) pause(); setEnd(true); }}>Finish</Btn>}
           </div>
-          {!!s.topics?.length && <div className="focus-topics"><b>To cover</b><ul>{s.topics.map((x, i) => <li key={i}>{x.title}</li>)}</ul></div>}
+          {!!s.topics?.length && <div className="focus-topics"><b>To cover</b><Covers s={s} w={w} /></div>}
         </div>
         <label className="focus-note"><span>{t('form.journal.body.label')}</span><textarea value={body} onChange={(e) => note(e.target.value)} placeholder={t('form.journal.body.hint')} /></label>
       </div>
@@ -119,12 +119,15 @@ function Finish({ s, f, body, onClose, onDone, act }) {
   const { data } = useApp();
   const [done, set] = useState(() => Object.fromEntries(f.parts.map((p, i) => [p.key, p.done || f.over || i < f.i || p.ran >= p.min * 60000 * 0.9])));
   const [chs, setChs] = useState([]);
-  const topics = (s.topics || []).filter((x) => x.id && (data.progress[x.id] || 0) < 100);
+  const [tps, setTps] = useState([]);
+  const topics = (s.topics || []).filter((x) => !x.topic_id && x.id && (data.progress[x.id] || 0) < 100);
+  const small = (s.topics || []).filter((x) => x.topic_id && !data.done_topics.includes(x.topic_id));
   const spent = Math.round(f.parts.reduce((n, p) => n + p.ran, 0) / 60000);
   return (
-    <Dialog title="How did it go?" onClose={onClose} foot={<><DoBtn kind="quiet" run={async () => { onDone(); }}>Discard timer</DoBtn><Btn onClick={onClose}>Go on studying</Btn><DoBtn kind="primary" run={async () => { if (await act('session.finish', { id: s.id, read_done: !!done.read, math_done: !!done.math, spent, body, chapters: chs }, { ok: spent ? `${duration(spent)} added to your journal` : 'Saved' })) onDone(); }}>Save</DoBtn></>}>
+    <Dialog title="How did it go?" onClose={onClose} foot={<><DoBtn kind="quiet" run={async () => { onDone(); }}>Discard timer</DoBtn><Btn onClick={onClose}>Go on studying</Btn><DoBtn kind="primary" run={async () => { if (await act('session.finish', { id: s.id, read_done: !!done.read, math_done: !!done.math, spent, body, chapters: chs, topics: tps }, { ok: spent ? `${duration(spent)} added to your journal` : 'Saved' })) onDone(); }}>Save</DoBtn></>}>
       <p>You studied for {duration(spent)}.</p>
       <div className="ticks">{f.parts.map((p) => <Check2 key={p.key} checked={done[p.key]} onChange={(on) => set({ ...done, [p.key]: on })}>{p.long} is finished</Check2>)}</div>
+      {!!small.length && <><h3>Topics you have finished</h3><div className="ticks">{small.map((x) => <Check2 key={x.topic_id} checked={tps.includes(x.topic_id)} onChange={(on) => setTps(on ? [...tps, x.topic_id] : tps.filter((y) => y !== x.topic_id))}>{x.title} <small className="muted">{x.chapter}</small></Check2>)}</div>{!topics.length && <p className="muted small">The plan moves on to the next topics.</p>}</>}
       {!!topics.length && <><h3>Chapters you have finished completely</h3><div className="ticks">{topics.map((x) => <Check2 key={x.id} checked={chs.includes(x.id)} onChange={(on) => setChs(on ? [...chs, x.id] : chs.filter((y) => y !== x.id))}>{x.title}</Check2>)}</div><p className="muted small">The plan moves on to the next chapters.</p></>}
       {!body && <p className="muted small">You can still write in your journal later, under Study plan.</p>}
     </Dialog>

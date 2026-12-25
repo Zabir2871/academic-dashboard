@@ -365,41 +365,138 @@ await bad(C('history.load', { semester_id: sem(5).id }), /not in that semester/,
   await good(Q('group.prep', { id: g1.id, remove: true }), 'new leader removes prep');
   ok('groups: ask, accept, size, numbers, leader, shared deadlines and night prep');
 
-  // chat
-  const pull = async (x, ack = []) => good(x('chat.pull', { ack }), 'pull');
-  await bad(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa1', body: 'hi' }), /accept/, 'message before accept');
-  await bad(P('chat.request', { user_id: ids.Z }), /your semester/, 'request outside semester');
-  await good(P('chat.request', { user_id: ids.Q }), 'request');
-  let l = (await pull(Q)).links[0];
-  assert.ok(l.status === 'pending' && !l.mine);
-  await bad(P('chat.answer', { id: l.id, answer: 'accept' }), /already answered/, 'accept own request');
-  await bad(R('chat.answer', { id: l.id, answer: 'accept' }), /gone/, 'stranger accepts');
-  await good(Q('chat.answer', { id: l.id, answer: 'accept' }), 'accept');
-  await good(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa2', body: 'Hello' }), 'send');
-  await good(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa2', body: 'Hello' }), 'send again');
-  let got = await pull(Q); assert.deepEqual(got.messages.map((x) => x.body), ['Hello']);
-  got = await pull(Q, got.messages.map((x) => x.id)); assert.equal(got.messages.length, 0, 'gone from the server once saved');
-  assert.equal((await pull(R)).messages.length, 0);
-  await good(P('chat.send', { group_id: g1.id, uid: 'bbbbbbbb1', body: 'Group hi' }), 'group');
-  await bad(R('chat.send', { group_id: g1.id, uid: 'bbbbbbbb2', body: 'x' }), /not in this group/, 'outsider in group');
-  assert.equal((await pull(Q)).messages[0].group_id, g1.id);
-  await good(Q('chat.answer', { id: l.id, answer: 'block' }), 'block');
-  await bad(P('chat.send', { user_id: ids.Q, uid: 'aaaaaaaa3', body: 'x' }), /accept/, 'after block');
-  await bad(P('chat.request', { user_id: ids.Q }), /not taking/, 'request after block');
-  assert.equal((await pull(P)).links.length, 0);
+  // mail
+  const box = async (x) => good(x('mail.load'), 'mailbox');
+  await bad(P('mail.send', { to: [ids.Z], subject: 'x', body: 'y' }), /your semester/, 'mail outside semester');
+  await bad(P('mail.send', { to: [], subject: 'x', body: 'y' }), /Pick who/, 'no receiver');
+  const m1 = await good(P('mail.send', { to: [ids.Q], subject: 'Notes', body: 'Secret text' }), 'first mail');
+  assert.equal(m1.waiting, 1);
+  await bad(P('mail.send', { to: [ids.Q], subject: 'Again', body: 'y' }), /not accepted your first/, 'second before accept');
+  let bx = await box(Q);
+  assert.ok(bx.mails.length === 0 && bx.links[0].status === 'pending' && !JSON.stringify(bx).includes('Secret text'), 'text is hidden until accepted');
+  assert.equal((await box(P)).mails[0].receivers[0].held, true);
+  assert.deepEqual((await Q.boot()).mail, { unread: 0, requests: 1 });
+  await bad(P('mail.answer', { id: bx.links[0].id, answer: 'accept' }), /already answered/, 'accept own request');
+  await bad(R('mail.answer', { id: bx.links[0].id, answer: 'accept' }), /gone/, 'stranger accepts');
+  await good(Q('mail.answer', { id: bx.links[0].id, answer: 'accept' }), 'accept');
+  bx = await box(Q); assert.deepEqual(bx.mails.map((x) => x.body), ['Secret text']);
+  assert.deepEqual((await Q.boot()).mail, { unread: 1, requests: 0 });
+  await good(Q('mail.read', { thread: m1.thread }), 'read'); assert.equal((await Q.boot()).mail.unread, 0);
+  assert.equal((await good(Q('mail.send', { to: [ids.P], subject: 'Re: Notes', body: 'Thanks', reply_to: bx.mails[0].id }), 'reply')).thread, m1.thread, 'reply joins the conversation');
+  assert.notEqual((await good(R('mail.send', { to: [ids.P], subject: 'x', body: 'y', reply_to: bx.mails[0].id }), 'reply to a stranger\'s mail')).thread, m1.thread);
+  assert.equal((await box(R)).mails.length, 1, 'only own mail');
+  await good(P('mail.delete', { thread: m1.thread }), 'delete'); assert.ok(!(await box(P)).mails.some((x) => x.thread_id === m1.thread)); assert.equal((await box(Q)).mails.length, 2, 'the other person keeps a copy');
+  const rq = (await box(P)).links.find((x) => x.user_id === ids.R); await good(P('mail.answer', { id: rq.id, answer: 'decline' }), 'decline');
+  await bad(R('mail.send', { to: [ids.P], subject: 'x', body: 'y' }), /after a week/, 'again after no');
+  await good(Q('mail.answer', { id: bx.links[0].id, answer: 'block' }), 'block');
+  await bad(P('mail.send', { to: [ids.Q], subject: 'x', body: 'y' }), /not taking mail/, 'after block');
+  assert.ok(!(await box(P)).links.some((x) => x.user_id === ids.Q));
+  await good(Q('mail.answer', { id: bx.links[0].id, answer: 'unblock' }), 'unblock');
+  ok('mail: first contact waits for a yes, conversations, delete, decline and block');
+
+  // group announcements
+  const post = await good(P('group.post', { group_id: g1.id, title: 'Survey link', body: 'Fill it in', links: [{ label: 'Form', url: 'forms.gle/x' }] }), 'post');
+  await bad(R('group.posts', { id: g1.id }), /Only members/, 'outsider reads'); await bad(R('group.post', { group_id: g1.id, title: 'x' }), /not in this group/, 'outsider posts');
+  let posts = (await good(Q('group.posts', { id: g1.id }), 'posts')).posts;
+  assert.ok(posts.length === 1 && posts[0].nickname === 'Puja' && posts[0].links[0].url === 'https://forms.gle/x');
+  assert.ok((await Q.boot()).notifications.some((n) => /Survey link/.test(n.title)));
+  await bad(Q('group.post', { id: posts[0].id, title: 'Changed' }), /person who wrote/, 'edit of another'); await bad(P('group.post', { id: posts[0].id, pin: true }), /leader/, 'member pins');
+  await good(Q('group.post', { id: posts[0].id, pin: true }), 'leader pins');
+  await good(Q('group.post', { group_id: g1.id, title: 'Meet at 5' }), 'second'); posts = (await good(P('group.posts', { id: g1.id }), 'posts')).posts;
+  assert.deepEqual(posts.map((x) => x.title), ['Survey link', 'Meet at 5'], 'pinned first');
+  await bad(P('group.post.delete', { id: posts[1].id }), /leader can delete/, 'member deletes'); await good(Q('group.post.delete', { id: posts[1].id }), 'delete');
+  ok('group announcements: members only, author edits, leader pins and removes');
+
+  // ---- version 3 ----
+  const s3 = sem(3).id;
+  // chapters and topics
+  const load3 = async (x) => (await good(x('manage.load', { semester_id: s3 }), 'manage')).manage;
+  await bad(P('topic.save', { course_id: FIN, chapter_id: 1, title: 'x' }), /Only the CR/, 'student adds a topic');
+  const bookId = (await load3(R)).books.find((x) => x.course_id === FIN).id;
+  assert.equal((await good(R('chapter.save', { course_id: FIN, title: 'Chapter 7: Leasing basics\n- Types of lease\n- Lease or buy\n8. Mergers', book_id: bookId, pages: '40-62' }), 'paste')).added, 2);
+  let man = await load3(R);
+  const lease = man.chapters.find((x) => x.title === 'Leasing basics'), merge = man.chapters.find((x) => x.title === 'Mergers');
+  assert.deepEqual([lease.number, lease.pages, lease.book_id, merge.number], ['7', '40-62', bookId, '8']);
+  assert.deepEqual(man.topics.filter((x) => x.chapter_id === lease.id).map((x) => x.title), ['Types of lease', 'Lease or buy']);
+  await good(R('chapter.save', { id: lease.id, course_id: FIN, title: 'Leasing', number: '7', book_id: 999999 }), 'odd book'); assert.equal((await load3(R)).chapters.find((x) => x.id === lease.id).book_id, null);
+  const [t1, t2] = man.topics.filter((x) => x.chapter_id === lease.id);
+  await good(P('topic.done', { id: t1.id, done: true }), 'topic'); p = await P.boot();
+  assert.ok(p.progress[lease.id] === 50 && p.done_topics.includes(t1.id)); assert.ok(!(await Q.boot()).done_topics.length, 'progress is private');
+  await good(P('topic.done', { id: t2.id, done: true }), 'both'); assert.equal((await P.boot()).progress[lease.id], 100, 'all topics finish the chapter');
+  await good(R('topic.save', { course_id: FIN, chapter_id: lease.id, title: 'Lease accounting' }), 'one more'); assert.equal((await P.boot()).progress[lease.id], 66, 'a new topic is not finished yet');
+  await good(P('progress.save', { chapter_id: lease.id, percent: 100 }), 'whole chapter'); p = await P.boot(); assert.equal(p.topics.filter((x) => x.chapter_id === lease.id && p.done_topics.includes(x.id)).length, 3);
+  await good(P('progress.save', { chapter_id: lease.id, percent: 0 }), 'clear'); p = await P.boot(); assert.ok(p.progress[lease.id] === 0 && !p.topics.some((x) => x.chapter_id === lease.id && p.done_topics.includes(x.id)));
+  await good(P('progress.save', { chapter_id: merge.id, percent: 100 }), 'no topics yet'); await good(R('topic.save', { course_id: FIN, chapter_id: merge.id, title: 'Synergy' }), 'first topic'); assert.equal((await P.boot()).progress[merge.id], 100, 'a finished chapter stays finished');
+  await bad(Z('topic.done', { id: t1.id, done: true }), /not in your courses/, 'topic elsewhere');
+  ok('chapters with book, number and topics; finished topics fill the chapter');
+
+  // outline, best counts, marks
+  const T3 = (n) => tag(n);
+  const outline = [{ name: 'Attendance', marks: 10, kind: 'attendance' }, { name: 'CT', marks: '20', kind: 'marks', tag_ids: [T3('CT')], keep: 2, planned: 3 }, { name: 'Mid', marks: 30, kind: 'marks', tag_ids: [T3('Mid')] }, { name: 'Final', marks: 40, kind: 'final', tag_ids: [T3('Final')] }];
+  assert.equal((await R('outline.save', { course_id: FIN, parts: outline })).status, 403, 'CR cannot set the outline');
+  await bad(S('outline.save', { course_id: FIN, parts: [{ name: 'CT', marks: 10, keep: 3, planned: 3 }] }), /leaves nothing out/, 'best 3 of 3');
+  await good(S('outline.save', { course_id: FIN, total_classes: 30, parts: outline }), 'outline');
+  p = await P.boot(); let fp = p.parts.filter((x) => x.course_id === FIN);
+  assert.deepEqual(fp.map((x) => [x.name, x.marks, x.keep]), [['Attendance', 10, null], ['CT', 20, 2], ['Mid', 30, null], ['Final', 40, null]]); assert.equal(course(p, 'FIN').total_classes, 30);
+  await good(S('outline.save', { course_id: FIN, total_classes: 28, parts: fp.map((x) => ({ ...x, name: x.name === 'CT' ? 'Class tests' : x.name })) }), 'rename');
+  assert.deepEqual((await P.boot()).parts.filter((x) => x.course_id === FIN).map((x) => x.id), fp.map((x) => x.id), 'marks stay attached');
+  const ctx3 = await good(R('item.save', { semester_id: s3, tag_id: tag('CT'), course_id: FIN, title: 'CT 9', date: D(5), start_time: '10:00', end_time: '11:00', marks: '20', chapter_ids: [lease.id], topic_ids: [t1.id, 999999], part_id: fp[1].id, best_count: false }), 'exam');
+  p = await P.boot(); const it = p.items.find((i) => i.id === ctx3.id); assert.deepEqual([it.topic_ids, it.part_id, it.best_count], [[t1.id], fp[1].id, false]);
+  assert.ok(p.sessions.some((x) => x.item_id === ctx3.id && x.topics.some((y) => y.topic_id === t1.id)) && !p.sessions.some((x) => x.item_id === ctx3.id && x.topics.some((y) => y.topic_id === t2.id)), 'plan names the chosen topic only');
+  await good(P('result.save', { item_id: ctx3.id, date: D(5), done: true, marks: '14', out_of: '20' }), 'marks'); await good(P('result.save', { item_id: ctx3.id, date: D(5), done: true, marks: '15' }), 'again');
+  assert.deepEqual((await P.boot()).results.find((x) => x.item_id === ctx3.id).out_of, '20', 'the total stays');
+  await good(P('part.mark', { part_id: fp[2].id, obtained: 21.5 }), 'part'); await bad(P('part.mark', { part_id: fp[2].id, obtained: 31 }), /0 to 30/, 'too many'); await bad(Z('part.mark', { part_id: fp[2].id, obtained: 3 }), /not in your courses/, 'elsewhere');
+  p = await P.boot(); assert.equal(p.part_marks[fp[2].id], 21.5); assert.deepEqual((await Q.boot()).part_marks, {}, 'marks are private');
+  await good(P('part.mark', { part_id: fp[2].id, obtained: null }), 'clear'); assert.deepEqual((await P.boot()).part_marks, {});
+  const typeWas = course(await P.boot(), 'FIN').my_type;
+  await good(P('course.prefs', { course_id: FIN, att_held: 12, att_attended: 9, att_on: D(-1), target: 'A' }), 'attendance'); await bad(P('course.prefs', { course_id: FIN, att_held: 3, att_attended: 9 }), /more classes than/, 'odd attendance');
+  const before3 = course(await P.boot(), 'FIN'); assert.deepEqual([before3.att_held, before3.att_attended, before3.target, before3.my_type], [12, 9, 'A', typeWas], 'the reading or math choice stays');
+  const hr = course(await P.boot(), 'HRM'); await good(P('course.prefs', { course_id: hr.id, weight: 9 }), 'weight'); const hr2 = course(await P.boot(), 'HRM'); assert.deepEqual([hr2.weight, hr2.type_chosen, hr2.my_type], [5, false, hr.my_type]);
+  await good(S('settings.save', { attendance_min: 80, grades: [{ min: 0, letter: 'F', point: 0 }, { min: 90, letter: 'S', point: 4 }] }), 'grades'); p = await P.boot(); assert.deepEqual([p.app.attendance_min, p.app.grades[0].letter], [80, 'S']);
+  await bad(S('settings.save', { grades: [{ min: 40, letter: 'D', point: 2 }, { min: 50, letter: 'C', point: 2 }] }), /start from 0/, 'no lowest grade');
+  await good(S('settings.save', { attendance_min: 75 }), 'back');
+  ok('outline by the SuperUser only, best counts, marks and attendance stay private');
+
+  // plan builder
+  const plan = { id: 'p1', type: 'plan', name: 'Mid week', from: D(1), until: D(4), days: [0, 1, 2, 3, 4, 5, 6], start: '02:00', end: '04:00', minutes: 60, order: 'mix', courses: [{ id: FIN, weight: 5, type: 'both', share: 40, chapters: [{ id: lease.id, weight: 4, topics: [t2.id] }] }] };
+  await good(P('study.save', { study: { ...p.me.study, auto: false } }), 'auto off');
+  await bad(P('plan.save', { plan: { ...plan, courses: [] } }), /at least one course/, 'empty plan');
+  await good(P('plan.save', { plan }), 'plan'); p = await P.boot();
+  const ps = p.sessions.filter((x) => x.rule_key?.startsWith('p1:') && !x.done);
+  assert.ok(ps.length >= 4 && ps.every((x) => x.start_time >= '02:00' && x.end_time <= '04:00' && x.math_min > 0 && x.topics.every((y) => y.topic_id === t2.id)), 'own hours, chosen topic, reading and math');
+  assert.ok(!p.sessions.some((x) => x.auto && !x.done && x.date > D(0) && !x.rule_key?.startsWith('p1:')), 'other rules stay off');
+  await good(P('session.finish', { id: ps[0].id, read_done: true, math_done: true, spent: 30, topics: [t2.id, t1.id] }), 'finish topic'); p = await P.boot(); assert.ok(p.done_topics.includes(t2.id) && !p.done_topics.includes(t1.id));
+  await good(P('plan.save', { plan: { id: 'p1' }, remove: true }), 'remove'); p = await P.boot(); assert.ok(!p.sessions.some((x) => x.auto && !x.done && x.date > D(0)));
+  ok('plan builder: own dates, hours, topics and weights, beside the automatic rules');
+
+  // CR tags
+  await good(S('user.save', { id: ids.R, role: 'cr', cr_semesters: [s3], cr_label: 'CR Section A', cr_color: 'pink' }), 'label'); await good(S('user.save', { id: ids.Q, role: 'cr', cr_semesters: [s3], cr_label: 'CR B' }), 'second CR');
+  p = await P.boot(); assert.deepEqual(p.crs.filter((x) => [ids.R, ids.Q].includes(x.id)).map((x) => x.label).sort(), ['CR B', 'CR Section A']); assert.equal(p.items.find((i) => i.id === ctx3.id).created_by, ids.R);
+  assert.equal((await Z.boot()).crs.length, 0);
+  await good(S('user.save', { id: ids.Q, role: 'student' }), 'back to student');
+  ok('CR tags come with the routine');
+
   await good(S('db.unlock', { password: 'secret1' }), 'unlock');
-  await bad(S('db.rows', { table: 'chat_outbox' }), /no such table/, 'letters are not in the database screen');
-  assert.ok(!('chat_outbox' in (await good(S('db.export'), 'export')).backup.tables));
+  await bad(S('db.rows', { table: 'mails' }), /no such table/, 'letters are not in the database screen');
   const bk = (await good(S('db.export'), 'export')).backup;
   await good(S('db.import', { backup: bk }), 'restore with groups');
   await good(S('login', { class_id: 'S-1', password: 'secret1' }), 'super'); await good(Q('login', { class_id: '28-002', password: 'secret1' }), 'Q');
   assert.equal((await Q.boot()).items.filter((i) => i.group_id).length, 1, 'group work survives a restore');
+  assert.equal((await box(Q)).mails.length, 2, 'mail survives a restore');
+  // a backup made by version 2: topics were one text, chat was kept apart
+  const old = structuredClone(bk); const hOld = old.tables.chapters.find((x) => x.id === lease.id);
+  for (const k of ['topics', 'topic_progress', 'course_parts', 'part_marks', 'mails', 'mail_to', 'group_posts']) delete old.tables[k];
+  for (const x of old.tables.routine_items) for (const k of ['topic_ids', 'part_id', 'best_count']) delete x[k];
+  for (const x of old.tables.chapters) for (const k of ['number', 'pages', 'book_id']) delete x[k];
+  hOld.topics = 'Types\n- Lease or buy\n\n'; old.tables.app_settings.find((x) => x.key === 'schema_version').value = 2;
+  await good(S('db.unlock', { password: 'secret1' }), 'unlock'); await good(S('db.import', { backup: old }), 'restore a version 2 backup'); await good(S('login', { class_id: 'S-1', password: 'secret1' }), 'super'); await good(Q('login', { class_id: '28-002', password: 'secret1' }), 'Q');
+  qd = await Q.boot(); assert.deepEqual(qd.topics.filter((x) => x.chapter_id === lease.id).map((x) => x.title), ['Types', 'Lease or buy']); assert.ok(qd.items.every((i) => Array.isArray(i.topic_ids)));
   await good(Q('group.remove', { id: g1.id }), 'leave');
   await good(P('login', { class_id: '28-001', password: 'secret1' }), 'P');
   assert.equal((await P.boot()).groups.find((g) => g.id === g1.id).leader_id, ids.P, 'next member leads');
   assert.ok((await (await fetch(`${BASE}/api/cron?job=now`)).json()).ok);
   await good(C('login', { class_id: '27-003', password: 'secret2' }), 'C'); await good(B('login', { class_id: '27-002', password: 'secret1' }), 'B');
-  ok('chat: request first, kept only until delivered, blocking, groups, backup');
+  ok('backups: groups and mail come back, and version 2 backups are converted');
 }
 await good(S('sample.remove'), 'remove sample');
 assert.equal((await C.boot()).courses.length, 0);

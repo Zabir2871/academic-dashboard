@@ -56,7 +56,6 @@ export async function GET(req) {
   await Promise.all([work(), work(), work()]);
   const sent = await push(q, messages);
   await q("DELETE FROM notifications WHERE created_at<now()-interval '120 days'");
-  await q('DELETE FROM chat_outbox WHERE expires_at<now()');
   await q('DELETE FROM study_carry WHERE from_date<$1', [addDays(today, -30)]);
   await q('DELETE FROM attempts WHERE reset_at<now()');
   return Response.json({ ok: true, part, sent });

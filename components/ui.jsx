@@ -1,9 +1,10 @@
 'use client';
 import { cloneElement, isValidElement, useLayoutEffect, useEffect, useId, useRef, useState } from 'react';
-import { Bold, Check, CircleHelp, Heading2, List, ListTodo, Minus, Plus, X } from 'lucide-react';
+import { Bold, Check, CircleHelp, ExternalLink, Heading2, List, ListTodo, Minus, Plus, X } from 'lucide-react';
 import { useApp } from './store.jsx';
 import { DAYS_SHORT, clock } from '../shared/schedule.js';
 import { COLORS } from '../shared/colors.js';
+import { WEIGHTS } from '../shared/planner.js';
 
 export { COLORS };
 export const cx = (...a) => a.filter(Boolean).join(' ');
@@ -249,6 +250,19 @@ export function Course({ c, long }) {
 }
 export const EventName = ({ o, w, long }) => { const { c, text } = w.parts(o, long); return <>{c && <Course c={c} />}{c && text ? ' ' : ''}{text}</>; };
 
+/** Shows which CR gave an entry, in semesters with more than one CR. */
+export const CrTag = ({ cr }) => (cr ? <span className={cx('crtag', 'c-' + cr.color)} data-tip={`Added by ${cr.nickname}`}>{cr.label || cr.nickname}</span> : null);
+/** Five steps from very little to most. */
+export function Weight({ value = 3, onChange, label, small }) {
+  const word = WEIGHTS.find((x) => x[0] === value)?.[1];
+  return <span className={cx('weight', small && 'small')} role="group" aria-label={`Weight of ${label}: ${word}`}><span className="wbars">{WEIGHTS.map(([n, l]) => <button type="button" key={n} aria-pressed={value === n} className={n <= value ? 'on' : ''} aria-label={l} data-tip={l} onClick={() => onChange(n)} />)}</span><small>{word}</small></span>;
+}
+export const LinkRows = ({ value, onChange, hint }) => {
+  const set = (i, p) => onChange(value.map((l, j) => (j === i ? { ...l, ...p } : l)));
+  return <div className="linkrows">{value.map((l, i) => <div key={i}><input className="input" type="url" value={l.url} placeholder={hint} aria-label="Link" onChange={(e) => set(i, { url: e.target.value })} /><input className="input" value={l.label} placeholder="Name of the link" aria-label="Name of the link" onChange={(e) => set(i, { label: e.target.value })} /><Btn icon={X} tip="Remove link" onClick={() => onChange(value.filter((_, j) => j !== i))} /></div>)}<Btn icon={Plus} onClick={() => onChange([...value, { label: '', url: '' }])}>Add a link</Btn></div>;
+};
+export const LinkButtons = ({ links }) => (links?.length ? <div className="row-actions">{links.filter((l) => /^https?:/.test(l.url)).map((l, i) => <a key={i} className="btn" href={l.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden />{l.label || new URL(l.url).hostname.replace(/^www\./, '')}</a>)}</div> : null);
+
 /** The start time is bold. Once it has begun, the end time is bold instead. */
 export function Times({ date, start, end, stack }) {
   const { today, time, h24 } = useApp();
@@ -267,7 +281,7 @@ export function DoneBox({ o, w }) {
   if (kind !== 'exam' && kind !== 'deadline' && o.date > today) return null;
   const word = kind === 'class' ? 'Attended' : kind === 'deadline' ? 'Submitted' : kind === 'exam' ? 'Finished' : 'Done';
   const res = w.results.get(o.key);
-  const row = { item_id: o.item_id, date: o.orig_date, marks: res?.marks || '' };
+  const row = { item_id: o.item_id, date: o.orig_date, marks: res?.marks || '', out_of: res?.out_of || '' };
   return <Check2 checked={res?.done} tip={res?.done ? word : `Mark as ${word.toLowerCase()}`} aria-label={`${word}: ${w.name(o)}`} onChange={(done) => act('result.save', { ...row, done }, { now: (d) => ({ ...d, results: [...d.results.filter((r) => !(r.item_id === o.item_id && r.date === o.orig_date)), { ...row, done }] }) })} />;
 }
 
@@ -282,6 +296,16 @@ export function Num({ value, onChange, min = 1, max = 600, step = 1, label, unit
       <button type="button" aria-label={`More: ${label}`} disabled={n >= max} onClick={() => to(step > 1 ? Math.floor(n / step) * step + step : n + 1)}><Plus size={15} aria-hidden /></button>
     </span>
   );
+}
+
+/** The same, but it hands the number on only after a short pause, for values that are saved right away. */
+export function LazyNum({ value, onChange, ...p }) {
+  const [v, set] = useState(value);
+  const timer = useRef(null);
+  const last = useRef(value);
+  useEffect(() => { if (value !== last.current) { last.current = value; set(value); } }, [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return <Num {...p} value={v} onChange={(x) => { set(x); clearTimeout(timer.current); if (x === '') return; timer.current = setTimeout(() => { if (x !== last.current) { last.current = x; onChange(x); } }, 600); }} />;
 }
 
 /** Shows as many children as there is room for. The rest are behind "See more", which opens them all. */

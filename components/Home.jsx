@@ -3,11 +3,12 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, MapPin, Megaphone, Pin } from 'lucide-react';
 import { go, useApp, useWorld } from './store.jsx';
-import { Btn, Dialog, DoneBox, Empty, EventName, Fit, Help, Tag, Times, cx } from './ui.jsx';
+import { MarkStrip } from './Marks.jsx';
+import { Btn, CrTag, Dialog, DoneBox, Empty, EventName, Fit, Help, Tag, Times, cx } from './ui.jsx';
 import { DAYS, DAYS_SHORT, MONTHS, addDays, diffDays, duration, holidayOn, lanes, niceDate, toMin, weekdayOf } from '../shared/schedule.js';
 import { TodoAdd, TodoRow } from './Lists.jsx';
 import { MissedBar, PartTicks, SessionName, SessionRow } from './Study.jsx';
-import { isMissed, partsOf } from '../shared/planner.js';
+import { isMissed, partsOf, planActive } from '../shared/planner.js';
 import { Agenda } from './Routine.jsx';
 
 export default function Home() {
@@ -28,7 +29,7 @@ export default function Home() {
       <Tile name="week" title={t('home.week')} tip={t('home.week.tip')} href="#/routine" link="Routine"><Week7 w={w} onPick={(d) => setOff(diffDays(today, d))} active={day} /></Tile>
       <div className="tiles">
         <Tile name="study" n={study.length * 1.3} title={t('home.study')} tip={t('home.study.tip')} href="#/study" link="Plan" extra={lost > 0 && <button type="button" className="linkish late" onClick={() => setMissed(true)}>{lost} missed</button>}>
-          <Fit items={study} title={t('home.study')} render={(s) => <SessionRow s={s} w={w} />} empty={<Empty>{data.me.study?.auto ? 'Nothing planned for today.' : <>No study plan yet. <a href="#/study">Set up auto plan</a></>}</Empty>} />
+          <Fit items={study} title={t('home.study')} render={(s) => <SessionRow s={s} w={w} />} empty={<Empty>{planActive(data.me.study) ? 'Nothing planned for today.' : <>No study plan yet. <a href="#/study">Set up auto plan</a></>}</Empty>} />
         </Tile>
         <Tile name="soon" n={upcoming.length} title={t('home.upcoming')} tip={t('home.upcoming.tip')} href="#/routine/exams" link="All">
           <Fit items={upcoming} title={t('home.upcoming')} render={(o) => <UpRow o={o} w={w} />} empty={<Empty>Nothing in the next 30 days.</Empty>} />
@@ -37,6 +38,7 @@ export default function Home() {
           <TodoAdd />
           <Fit items={todos} title={t('home.todos')} render={(x) => <TodoRow todo={x} w={w} />} empty={<Empty>Your list is empty.</Empty>} />
         </Tile>
+        <MarkStrip />
       </div>
       {missed && <Dialog title="Missed study time" onClose={() => setMissed(false)}>{lost ? <MissedBar /> : <p>All sorted. Your next sessions are updated.</p>}</Dialog>}
     </div>
@@ -101,7 +103,7 @@ export function Entry({ o, w, showDate }) {
           <span className="entry-meta">{o.room && <span><MapPin size={13} aria-hidden />{o.room}</span>}{o.tag?.kind === 'class' && o.course?.instructor && <span>{o.course.instructor}</span>}{o.personal && <span>Only you</span>}{g && <span>Group {g.number}</span>}{o.item.group_work && <span>Group work</span>}{note && <span>Notes written</span>}</span>
         </span>
       </a>
-      <span className="entry-tags">{current && <span className="state green">Now</span>}{o.cancelled && <span className="state red">Cancelled</span>}{o.changed && !o.cancelled && <span className="state amber">Moved</span>}{(o.tag?.kind !== 'class' || o.personal) && <Tag tag={o.tag} />}</span>
+      <span className="entry-tags"><CrTag cr={w.crOf(o.item)} />{current && <span className="state green">Now</span>}{o.cancelled && <span className="state red">Cancelled</span>}{o.changed && !o.cancelled && <span className="state amber">Moved</span>}{(o.tag?.kind !== 'class' || o.personal) && <Tag tag={o.tag} />}</span>
     </div>
   );
 }
@@ -148,7 +150,7 @@ function UpRow({ o, w }) {
     <div className={cx('up', 'c-' + w.colour(o))}>
       <DoneBox o={o} w={w} />
       <a href={`#/item/${o.item_id}/${o.orig_date}`}>
-        <span className={cx('up-days', n <= 1 && 'hot')}>{n === 0 ? <small>Today</small> : <><b>{n}</b><small>{n === 1 ? 'day' : 'days'}</small></>}</span>
+        <span className={cx('up-days', n <= 1 && 'hot')}>{n === 0 ? <small className="today">Today</small> : <><b>{n}</b><small>{n === 1 ? 'day' : 'days'}</small></>}</span>
         <span className="up-body"><span><EventName o={o} w={w} /></span><small>{niceDate(o.date)}, <Times date={o.date} start={o.start} end={o.end} /></small></span>
         <Tag tag={o.tag} />
       </a>

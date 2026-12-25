@@ -3,8 +3,9 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Bell, BellOff, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { go, useApp, useWorld } from './store.jsx';
-import { Area, Btn, Check2, Course, DayPick, Dialog, DoBtn, Empty, EventName, Field, Input, NoteEditor, Num, Page, Section, Seg, Select, Switch, Tabs, Times, cx, useAsk } from './ui.jsx';
-import { DEFAULT_STUDY, PRESETS, RULE_TYPES, STUDY_TYPES, applyPreset, buildPlan, isMissed, lengthOf, missedMinutes, partsOf, ruleOf } from '../shared/planner.js';
+import { Builder, planInput } from './Plan.jsx';
+import { Area, Btn, Check2, Course, DayPick, Dialog, DoBtn, Empty, EventName, Field, Input, NoteEditor, Num, Page, Section, Seg, Select, Switch, Tabs, Times, Weight, cx, useAsk } from './ui.jsx';
+import { DEFAULT_STUDY, EASY_RULES, PRESETS, RULE_TYPES, STUDY_TYPES, applyPreset, buildPlan, isMissed, lengthOf, missedMinutes, partsOf, planActive, ruleOf } from '../shared/planner.js';
 import { DAYS_SHORT, addDays, duration, niceDate, relativeDay, startOfWeek, toMin, weekdayOf } from '../shared/schedule.js';
 
 // ---- one session ----
@@ -22,6 +23,24 @@ export function SessionName({ s, w }) {
   for (const p of [`Read ${n}: `, `Practise ${n}: `, `${n}: `]) if (x.startsWith(p)) x = x.slice(p.length);
   if (x === `Read ${n}` || x === `Practise ${n}`) x = x.split(' ')[0] === 'Read' ? 'Reading' : 'Practice';
   return <><Course c={c} /> {x[0].toUpperCase() + x.slice(1)}</>;
+}
+/** What to study in a session: its chapters, with topics to tick off. */
+export function Covers({ s, w }) {
+  const { data, act } = useApp();
+  if (!s.topics?.length || s.kind === 'assignment') return null;
+  const done = new Set(data.done_topics);
+  const by = new Map();
+  for (const x of s.topics) { const k = x.id || x.title; if (!by.has(k)) by.set(k, { ch: w.chapter.get(x.id), title: x.chapter || x.title, id: x.id, course_id: x.course_id, topics: [] }); if (x.topic_id) by.get(k).topics.push(x); }
+  const course = new Set(s.topics.map((x) => x.course_id)).size > 1;
+  const tick = (id, on) => act('topic.done', { id, done: on }, { now: (d) => ({ ...d, done_topics: on ? [...d.done_topics, id] : d.done_topics.filter((z) => z !== id) }) });
+  return (
+    <ul className="covers">{[...by.values()].map((g, i) => {
+      const book = g.ch && w.book.get(g.ch.book_id);
+      const where = [book && w.src.books.filter((b) => b.course_id === g.ch.course_id).length > 1 && book.title, g.ch?.pages && `pages ${g.ch.pages}`].filter(Boolean).join(', ');
+      const single = by.size === 1 && g.topics.length > 0; // the row above already names the chapter
+      return <li key={i}>{single ? (g.ch?.number || where) && <small className="muted">{[g.ch?.number && `Chapter ${g.ch.number}`, where].filter(Boolean).join(', ')}</small> : <span className="cover-ch">{course && <Course c={w.course.get(g.course_id)} />} {g.ch ? w.chapterName(g.ch) : g.title}{where && <small className="muted"> {where}</small>}</span>}{g.topics.length > 0 && <span className="cover-topics">{g.topics.map((x) => <Check2 key={x.topic_id} checked={done.has(x.topic_id)} disabled={!w.topic.has(x.topic_id)} onChange={(on) => tick(x.topic_id, on)}>{x.title}</Check2>)}</span>}</li>;
+    })}</ul>
+  );
 }
 export function SessionRow({ s, w, full }) {
   const { act, today, time } = useApp();
@@ -42,12 +61,14 @@ export function SessionRow({ s, w, full }) {
         {full && s.date >= today && !s.done && <Btn icon={s.notify ? Bell : BellOff} tip={s.notify ? 'Reminder is on' : 'Reminder is off'} onClick={() => act('session.save', { id: s.id, notify: !s.notify }, { now: (d) => ({ ...d, sessions: d.sessions.map((x) => (x.id === s.id ? { ...x, notify: !s.notify } : x)) }) })} />}
         {full && <Btn icon={Trash2} tip="Skip this session" onClick={() => act('session.delete', { id: s.id }, { now: drop })} />}
       </span>
+      {full && <Covers s={s} w={w} />}
       {edit && <SessionDialog s={s} onClose={() => setEdit(false)} />}
     </div>
   );
 }
 export function SessionDialog({ s, onClose }) {
   const { data, act } = useApp();
+  const w = useWorld();
   const [v, set] = useState({ title: '', course_id: null, start_time: '20:00', end_time: '21:00', notify: true, ...s });
   const [split, setSplit] = useState(s.id ? s.math_min : null); // minutes of math; null = follow the course
   const [error, setError] = useState('');
@@ -69,6 +90,7 @@ export function SessionDialog({ s, onClose }) {
         {len > 0 && v.kind !== 'assignment' && <Field label="Reading and math" wide group tip="Move it to change how this session is split."><div className="split"><span>Read {duration(len - math)}</span><input type="range" min={0} max={len} step={5} value={len - math} aria-label="Minutes of reading" onChange={(e) => setSplit(len - Number(e.target.value))} /><span>Math {duration(math)}</span></div></Field>}
         <div className="field wide"><Switch checked={v.notify} onChange={up('notify')} tip="Shows it under Notifications and reminds you when it starts.">Remind me about this session</Switch></div>
       </div>
+      {!!s.topics?.length && <><h3>What to study</h3><Covers s={s} w={w} /></>}
       {s.auto && <p className="muted small">Made by the study planner. Once you edit it, the planner leaves it where you put it.</p>}
       {j && <><h3>Journal</h3><NoteEditor value={j.body} placeholder="What did you do?" onSave={(body) => act('journal.save', { id: j.id, body })} /></>}
     </Dialog>
@@ -106,10 +128,12 @@ export function CourseTypes({ ask }) {
         <div key={c.id}>
           <Course c={c} /><span className="types-name">{c.title}</span>
           <Seg label={`How to study ${c.title}`} value={c.my_type} onChange={(x) => save(c, x, c.read_share)} options={STUDY_TYPES} />
+          {!ask && <Weight value={c.weight} label={c.title} onChange={(weight) => act('course.prefs', { course_id: c.id, weight }, { now: (d) => ({ ...d, courses: d.courses.map((x) => (x.id === c.id ? { ...x, weight } : x)) }) })} />}
           {c.my_type === 'both' && <div className="split"><span>Read {c.read_share}%</span><input type="range" min={10} max={90} step={10} defaultValue={c.read_share} aria-label={`Share of reading for ${c.title}`} onPointerUp={(e) => save(c, 'both', Number(e.target.value))} onKeyUp={(e) => save(c, 'both', Number(e.target.value))} /><span>Math {100 - c.read_share}%</span></div>}
         </div>
       ))}</div>
       {ask && <Btn kind="primary" onClick={done}>Done</Btn>}
+      {!ask && <p className="muted small">The bars are the weight of a course in your study plan. A heavier course comes up more often in daily reading, and its exams get more time.</p>}
     </section>
   );
 }
@@ -124,16 +148,18 @@ export default function Study({ tab = 'plan' }) {
   const past = data.sessions.filter((s) => s.date >= addDays(today, -7) && s.date < today);
   const doneMin = [...past, ...data.sessions.filter((s) => s.date === today)].reduce((n, s) => n + partsOf(s).filter((p) => p.done).reduce((m, p) => m + p.min, 0), 0);
   const nofit = data.me.plan_missed || [];
+  const active = planActive(study);
   return (
-    <Page title={t('study.title')} tip={t('study.tip')} actions={<><Btn icon={Plus} onClick={() => setAdd({ date: today })}>Add session</Btn>{study.auto && <DoBtn icon={RefreshCw} tip="Build the plan again from your rules" run={async () => { if (await refresh({ force: true })) say('Plan rebuilt'); }} />}<Btn kind={study.auto ? '' : 'primary'} icon={Pencil} onClick={() => setRules(true)}>{study.auto ? 'My rules' : 'Set up auto plan'}</Btn></>}>
-      <Tabs label="Study sections" value={tab} onChange={(v) => go(v === 'plan' ? 'study' : `study/${v}`)} options={[['plan', 'Plan'], ['courses', 'Reading or math'], ['journal', t('journal.title'), data.journal.length]]} />
+    <Page title={t('study.title')} tip={t('study.tip')} actions={<><Btn icon={Plus} onClick={() => setAdd({ date: today })}>Add session</Btn>{active && <DoBtn icon={RefreshCw} tip="Build the plan again from your rules" run={async () => { if (await refresh({ force: true })) say('Plan rebuilt'); }} />}<Btn kind={study.auto ? '' : 'primary'} icon={Pencil} onClick={() => setRules(true)}>{study.auto ? 'My rules' : 'Set up auto plan'}</Btn></>}>
+      <Tabs label="Study sections" value={tab} onChange={(v) => go(v === 'plan' ? 'study' : `study/${v}`)} options={[['plan', 'Plan'], ['build', t('plan.title'), study.rules.filter((r) => r.type === 'plan').length], ['courses', 'Courses and weight'], ['journal', t('journal.title'), data.journal.length]]} />
       {tab === 'journal' && <Journal w={w} />}
       {tab === 'courses' && <CourseTypes />}
+      {tab === 'build' && <Builder />}
       {tab === 'plan' && <>
         {!!data.courses.length && !data.me.prefs.types_asked && <CourseTypes ask />}
-        {!study.auto && <div className="pitch"><p>{t('study.off')}</p></div>}
+        {!active && <div className="pitch"><p>{t('study.off')}</p></div>}
         <MissedBar />
-        {study.auto && !!nofit.length && <details className="warnbox"><summary>{nofit.length} {nofit.length === 1 ? 'session does' : 'sessions do'} not fit in your free time</summary><ul className="plain">{nofit.slice(0, 12).map((m, i) => <li key={i}>{niceDate(m.date)}: {m.title}, {duration(m.minutes)} left over {m.reason === 'cap' ? '(over your daily limit)' : '(no free time in your study hours)'}</li>)}</ul><p className="muted small">Add more study hours, raise the daily limit or lower the minutes in your rules.</p></details>}
+        {active && !!nofit.length && <details className="warnbox"><summary>{nofit.length} {nofit.length === 1 ? 'session does' : 'sessions do'} not fit in your free time</summary><ul className="plain">{nofit.slice(0, 12).map((m, i) => <li key={i}>{niceDate(m.date)}: {m.title}, {duration(m.minutes)} left over {m.reason === 'cap' ? '(over your daily limit)' : '(no free time in your study hours)'}</li>)}</ul><p className="muted small">Add more study hours, raise the daily limit or lower the minutes in your rules.</p></details>}
         {doneMin > 0 && <p className="muted">You studied {duration(doneMin)} in the last 7 days.</p>}
         <div className="plan">
           {days.map((d) => {
@@ -190,7 +216,7 @@ const HOW = {
   after_class: 'A short look back at what was taught that day.',
 };
 export function RulesDialog({ study, onClose, first }) {
-  const { data, act, today, time } = useApp();
+  const { data, act, today, time, t } = useApp();
   const w = useWorld();
   const [v, set] = useState(() => structuredClone({ ...DEFAULT_STUDY, ...study, auto: first ? true : study.auto || !data.me.plan_sig }));
   const [tab, setTab] = useState('rules');
@@ -203,11 +229,10 @@ export function RulesDialog({ study, onClose, first }) {
   // The same planner the server uses, run on the draft: the preview changes with every tap.
   const draft = useDeferredValue(v);
   const plan = useMemo(() => {
-    if (!draft.auto) return { sessions: [], missed: [] };
+    if (!planActive(draft)) return { sessions: [], missed: [] };
     const num = (x, d) => Number(x) || d;
     const clean = { ...draft, session: num(draft.session, 50), cap: num(draft.cap, 210), rest: Number(draft.rest) || 0, windows: draft.windows.filter((x) => x.start && x.end), rules: draft.rules.map((r) => ({ ...r, minutes: num(r.minutes, 5), lead: num(r.lead, 1) })) };
-    const mine = data.sessions.filter((s) => s.date >= today && (!s.auto || s.done || s.edited || (s.date === today && s.start_time <= time)));
-    return buildPlan({ study: clean, today, now: time, horizon: 7, occurrences: w.occ(today, addDays(today, 75)), courses: data.courses, chapters: data.chapters, progress: data.progress, kept: mine, doneKeys: new Set(data.results.filter((r) => r.done).map((r) => `${r.item_id}@${r.date}`)), finished: data.sessions.filter((s) => s.done), carries: data.carries });
+    return buildPlan(planInput(data, w, today, time, clean, 7));
   }, [draft, data, today, time, w]);
 
   // How far each rule has come this week. Moves when a session is ticked off or missed.
@@ -232,9 +257,10 @@ export function RulesDialog({ study, onClose, first }) {
       <Switch checked={v.auto} onChange={(auto) => set({ ...v, auto })} tip="When off, only the sessions you add yourself stay.">Plan my study time automatically</Switch>
       {v.auto && <>
         <div className="presets" role="group" aria-label="Start from">{PRESETS.map(([name, about, p]) => <button type="button" key={name} onClick={() => set(applyPreset(v, p))}><b>{name}</b><small>{about}</small></button>)}</div>
-        <Tabs label="Rules" value={tab} onChange={setTab} options={[['rules', 'What to plan'], ['hours', 'My free hours'], ['courses', 'Reading or math'], ['more', 'Missed and limits'], ['preview', 'Preview', plan.sessions.length]]} />
+        <Tabs label="Rules" value={tab} onChange={setTab} options={[['rules', 'What to plan'], ['hours', 'My free hours'], ['courses', 'Courses and weight'], ['more', 'Missed and limits'], ['preview', 'Preview', plan.sessions.length]]} />
         {tab === 'rules' && <div className="rulecards">
           {v.rules.map((r, i) => {
+            if (r.type === 'plan') return null; // these have a screen of their own
             const p = progress(r.id);
             return (
               <section key={r.id} className={cx('rulecard', !r.on && 'offrule')}>
@@ -255,7 +281,8 @@ export function RulesDialog({ study, onClose, first }) {
             );
           })}
           <p className="muted small">Add another rule</p>
-          <div className="row-actions">{Object.entries(RULE_TYPES).map(([k, l]) => <Btn key={k} icon={Plus} onClick={() => add(k)}>{l}</Btn>)}</div>
+          <div className="row-actions">{EASY_RULES.map((k) => <Btn key={k} icon={Plus} onClick={() => add(k)}>{RULE_TYPES[k]}</Btn>)}</div>
+          {!first && <p className="muted small">For chosen chapters, topics and hours, use the <button type="button" className="linkish" onClick={() => { onClose(); go('study/build'); }}>{t('plan.title')}</button>.</p>}
         </div>}
         {tab === 'hours' && <div>
           <p className="muted">Sessions only go into these hours, around your classes, your own routine and group work.</p>
@@ -263,7 +290,7 @@ export function RulesDialog({ study, onClose, first }) {
           {!v.windows.length && <p className="warn">Add at least one block of hours, or nothing can be planned.</p>}
           <Btn icon={Plus} onClick={() => set({ ...v, windows: [...v.windows, { days: [5, 6], start: '10:00', end: '13:00' }] })}>Add hours</Btn>
         </div>}
-        {tab === 'courses' && <CourseTypes />}
+        {tab === 'courses' && <><Switch checked={v.by_marks !== false} onChange={(by_marks) => set({ ...v, by_marks })} tip="Taken from the course outline. A 20-mark mid-term gets more time than a 5-mark quiz.">More time for exams that decide more marks</Switch><CourseTypes /></>}
         {tab === 'more' && <div>
           <h3>When I miss a session</h3>
           <Seg label="When I miss a session" value={v.missed} onChange={(missed) => set({ ...v, missed })} options={[['ask', 'Ask me'], ['auto', 'Add it by itself'], ['drop', 'Let it go']]} />
@@ -276,12 +303,12 @@ export function RulesDialog({ study, onClose, first }) {
     </Dialog>
   );
 }
-function Preview({ plan, w, today }) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i));
+export function Preview({ plan, w, today, count = 7, compact }) {
+  const days = Array.from({ length: count }, (_, i) => addDays(today, i));
   return (
     <div className="preview">
-      <p className="muted small">What your rules give right now, before saving.</p>
-      {days.map((d) => { const l = plan.sessions.filter((s) => s.date === d); return <section key={d}><h3>{relativeDay(d, today) === 'Today' ? 'Today' : niceDate(d)} <span className="muted">{l.length ? duration(l.reduce((n, s) => n + lengthOf(s), 0)) : 'Free'}</span></h3>{l.map((s, i) => { const c = w.course.get(s.course_id); return <div key={i} className={cx('pv', c ? 'c-' + c.color : 'c-grey')}><Times date="" start={s.start_time} end={s.end_time} /><span>{s.title}</span><small>{partsOf(s).map((p) => `${p.label} ${duration(p.min)}`).join(', ')}</small></div>; })}{plan.missed.filter((m) => m.date === d).map((m, i) => <p key={i} className="late small">{m.title}: {duration(m.minutes)} does not fit</p>)}</section>; })}
+      {!compact && <p className="muted small">What your rules give right now, before saving.</p>}
+      {days.map((d) => { const l = plan.sessions.filter((s) => s.date === d); if (compact && !l.length && !plan.missed.some((m) => m.date === d)) return null; return <section key={d}><h3>{relativeDay(d, today) === 'Today' ? 'Today' : niceDate(d)} <span className="muted">{l.length ? duration(l.reduce((n, s) => n + lengthOf(s), 0)) : 'Free'}</span></h3>{l.map((s, i) => { const c = w.course.get(s.course_id); return <div key={i} className={cx('pv', c ? 'c-' + c.color : 'c-grey')}><Times date="" start={s.start_time} end={s.end_time} /><span>{s.title}</span><small>{partsOf(s).map((p) => `${p.label} ${duration(p.min)}`).join(', ')}</small></div>; })}{plan.missed.filter((m) => m.date === d).map((m, i) => <p key={i} className="late small">{m.title}: {duration(m.minutes)} does not fit</p>)}</section>; })}
     </div>
   );
 }

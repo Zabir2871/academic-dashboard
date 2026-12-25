@@ -1,6 +1,6 @@
 'use client';
 // CR dashboard. The SuperUser opens the same screen for any semester.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Megaphone, Plus, Trash2 } from 'lucide-react';
 import { go, useApp, useManage, useWorld } from './store.jsx';
 import { Btn, DoBtn, Empty, EventName, Field, Input, Page, Section, Select, Tabs, cx, useAsk } from './ui.jsx';
@@ -30,9 +30,10 @@ function Desk({ m, reload, tab }) {
   const [add, setAdd] = useState(null);
   const [notice, setNotice] = useState(false);
   const [course, setCourse] = useState(null);
+  useEffect(() => { setCourse(null); }, [tab]); // another section was opened from the menu
   const saved = async () => { setAdd(null); await reload(); };
   const past = w.occ(addDays(today, -14), today).filter((o) => o.tag?.kind === 'class' && !o.cancelled && !w.logs.get(o.key)).reverse();
-  const tabs = [['today', 'Overview'], ['week', 'Weekly routine'], ['exams', 'Exams and deadlines'], ['courses', 'Syllabus and books'], ['topics', 'Topics taught', past.length], ['groups', t('groups.title')], ['off', 'Dates']];
+  const tabs = [['today', 'Overview'], ['week', 'Weekly routine'], ['exams', 'Exams and deadlines'], ['courses', 'Courses and syllabus'], ['topics', 'Topics taught', past.length], ['groups', t('groups.title')], ['off', 'Dates']];
   const set = (v) => { location.hash = `#/cr/${v}`; };
   const quick = (name) => { const g = data.tags.find((x) => !x.owner_id && x.name === name); if (g) setAdd({ preset: { tag_id: g.id, repeat: 'once', ...(name.toLowerCase() === 'viva' ? { all_courses: true, ...(sem?.finals_from >= today ? { date: sem.finals_from } : {}) } : {}) } }); };
   const sem = data.semesters.find((s) => s.id === m.semester_id);
@@ -49,7 +50,7 @@ function Desk({ m, reload, tab }) {
       {tab === 'today' && <Overview m={m} w={w} onOpen={setOpen} past={past} onTopics={() => set('topics')} />}
       {tab === 'week' && <Fixed m={m} w={w} onOpen={setOpen} onSlot={(weekday, start) => setAdd({ preset: { repeat: 'weekly', weekdays: [weekday], start_time: start, end_time: toTime(Math.min(1439, toMin(start) + 90)) } })} />}
       {tab === 'exams' && <Board w={w} onOpen={setOpen} />}
-      {tab === 'courses' && <div className="courses">{!m.courses.length && <Empty>The SuperUser has not added courses to this semester yet.</Empty>}{m.courses.map((c) => { const ch = m.chapters.filter((x) => x.course_id === c.id).length; const b = m.books.filter((x) => x.course_id === c.id).length; return <button type="button" key={c.id} className={cx('course', 'c-' + c.color)} onClick={() => setCourse(c.id)}><span className="spine"><b>{w.short(c)}</b></span><span className="course-body"><small>{c.code}</small><b>{c.title}</b><span className="muted">{c.instructor || 'Instructor not added'}</span><span className="course-facts"><span className={ch ? '' : 'hot'}>{ch ? `${ch} chapters` : 'No syllabus'}</span><span className={b ? '' : 'hot'}>{b ? `${b} ${b === 1 ? 'book' : 'books'}` : 'No books'}</span></span></span></button>; })}</div>}
+      {tab === 'courses' && <div className="courses">{!m.courses.length && <Empty>The SuperUser has not added courses to this semester yet.</Empty>}{m.courses.map((c) => { const ch = m.chapters.filter((x) => x.course_id === c.id).length; const b = m.books.filter((x) => x.course_id === c.id).length; return <button type="button" key={c.id} className={cx('course', 'c-' + c.color)} onClick={() => setCourse(c.id)}><span className="spine"><b>{w.short(c)}</b></span><span className="course-body"><small>{c.code}</small><b>{c.title}</b><span className="muted">{c.instructor || 'Instructor not added'}</span><span className="course-facts"><span className={ch ? '' : 'hot'}>{ch ? `${ch} ${ch === 1 ? 'chapter' : 'chapters'}` : 'No syllabus'}</span><span className={b ? '' : 'hot'}>{b ? `${b} ${b === 1 ? 'book' : 'books'}` : 'No books'}</span></span></span></button>; })}</div>}
       {tab === 'topics' && <Topics w={w} list={past} act={act} reload={reload} />}
       {tab === 'groups' && <GroupDesk m={m} />}
       {tab === 'off' && <><Finals key={m.semester_id} sem={sem} act={act} /><Section title="Days off"><Off m={m} act={act} reload={reload} /></Section></>}

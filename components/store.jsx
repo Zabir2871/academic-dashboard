@@ -86,7 +86,8 @@ export function Provider({ children }) {
 
   useEffect(() => {
     const cached = store.get('boot');
-    if (cached?.me) { setData(cached); setPhase('in'); }
+    // A copy saved by an older version of the app lacks newer parts, so it is not used.
+    if (cached?.me && cached.mail && cached.parts && cached.crs) { setData(cached); setPhase('in'); }
     refresh();
     const again = () => { if (document.visibilityState === 'visible' && Date.now() - last.current > 30000) refresh(); };
     document.addEventListener('visibilitychange', again);
@@ -132,6 +133,12 @@ export function useWorld(src) {
       return cache.get(k);
     };
     const group = byId(data.groups);
+    const book = byId(w.books);
+    const topic = byId(w.topics);
+    const part = byId(w.parts);
+    const inChapter = new Map();
+    for (const x of w.topics || []) { if (!inChapter.has(x.chapter_id)) inChapter.set(x.chapter_id, []); inChapter.get(x.chapter_id).push(x); }
+    const crs = w.crs || [];
     const short = (c) => (c ? c.short || c.code || c.title : '');
     const name = (o, long = false) => {
       const c = o.course;
@@ -151,7 +158,13 @@ export function useWorld(src) {
       return { c, text: what.toLowerCase().startsWith(short(c).toLowerCase() + ' ') ? what.slice(short(c).length + 1) : what };
     };
     return {
-      src: w, tag, course, chapter, item, group, logs, notes, results, occ, name, parts, short,
+      src: w, tag, course, chapter, item, group, book, topic, part,
+      topicsIn: (id) => inChapter.get(id) || [],
+      chapterName: (c) => (c ? (c.number ? `${c.number}. ${c.title}` : c.title) : ''),
+      partsOf: (id) => (w.parts || []).filter((p) => p.course_id === id),
+      /** Which CR made an official entry. Only useful when a semester has two or more. */
+      crOf: (it) => (crs.length > 1 && !it.owner_id && !it.group_id ? crs.find((c) => c.id === it.created_by) : null),
+      logs, notes, results, occ, name, parts, short,
       colour: (o) => o.course?.color || o.tag?.color || 'grey',
       clock: (x) => clock(x, h24), span: (a, b) => span(a, b, h24),
       isTask: (o) => o.tag?.kind === 'exam' || o.tag?.kind === 'deadline',
@@ -170,4 +183,12 @@ export function useManage(semId) {
   const load = useCallback(async () => { if (!semId) return; try { set((await rpc('manage.load', { semester_id: semId })).result.manage); } catch (e) { say(e.message, true); } }, [semId, say]);
   useEffect(() => { set(null); load(); }, [load]);
   return [m, load];
+}
+
+/** Classmates, for mail and group invitations. */
+export function usePeople() {
+  const { say } = useApp();
+  const [people, set] = useState(null);
+  useEffect(() => { rpc('people.load').then((r) => set(r.result.people)).catch((e) => say(e.message, true)); }, [say]);
+  return people;
 }

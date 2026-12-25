@@ -7,6 +7,7 @@ import { DAYS, addDays, niceDate, weekdayOf } from '../shared/schedule.js';
 import { STUDY_TYPES } from '../shared/planner.js';
 import { Board } from './Routine.jsx';
 import { Files } from './Files.jsx';
+import { Outline } from './Outline.jsx';
 
 const ROLE = { core: 'Core', major: 'Major', minor: 'Minor' };
 const mastery = (list, prog) => (list.length ? Math.round(list.reduce((n, c) => n + (prog[c.id] || 0), 0) / list.length) : null);
@@ -73,10 +74,11 @@ export function CoursePage({ id, tab = 'about', src, reload, onBack }) {
         <div><small>{[c.code, c.my_role && ROLE[c.my_role], c.credit && `${c.credit} credit`].filter(Boolean).join(', ')}</small><h1>{c.title}</h1></div>
         {/^https?:/.test(c.link) && <a className="btn" href={c.link} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden />{t('form.course.link.label')}</a>}
       </header>
-      <Tabs value={cur} onChange={set} label="Course sections" options={[['about', 'About'], ['syllabus', 'Syllabus', chapters.length], ['books', 'Books', books.length], ['exams', 'Exams'], ...(src ? [] : [['files', 'Files', data.files.filter((f) => f.course_id === c.id).length], ['classes', 'Past classes']])]} />
+      <Tabs value={cur} onChange={set} label="Course sections" options={[['about', 'About'], ['syllabus', 'Syllabus', chapters.length], ['books', 'Books', books.length], ['outline', 'Outline'], ['exams', 'Exams'], ...(src ? [] : [['files', 'Files', data.files.filter((f) => f.course_id === c.id).length], ['classes', 'Past classes']])]} />
       {cur === 'about' && <About c={c} slots={slots} w={w} manage={manage} reload={reload} />}
-      {cur === 'syllabus' && <Syllabus c={c} list={chapters} manage={manage} own={!src} reload={reload} />}
+      {cur === 'syllabus' && <Syllabus c={c} w={w} list={chapters} books={books} manage={manage} own={!src} reload={reload} />}
       {cur === 'books' && <Books c={c} list={books} manage={manage} reload={reload} />}
+      {cur === 'outline' && <Outline c={c} w={w} reload={reload} mine={!src} />}
       {cur === 'exams' && <Board w={w} courseId={c.id} />}
       {cur === 'files' && <Files courseId={c.id} />}
       {cur === 'classes' && <ClassLog w={w} courseId={c.id} />}
@@ -124,40 +126,75 @@ function CourseDetails({ c, onClose, reload }) {
   );
 }
 
-function Syllabus({ c, list, manage, own, reload }) {
+/** Chapters with their topics. Students tick off what they finished; CRs and the SuperUser also edit. */
+function Syllabus({ c, w, list, books, manage, own, reload }) {
   const { data, act } = useApp();
   const [edit, setEdit] = useState(null);
+  const [work, setWork] = useState(!own); // editing buttons only when asked for, so ticking stays easy
   const [ask, setAsk] = useAsk();
   const m = own ? mastery(list, data.progress) : null;
-  const move = async (i, d) => { const ids = list.map((x) => x.id); [ids[i], ids[i + d]] = [ids[i + d], ids[i]]; await act('chapter.move', { course_id: c.id, ids }); await reload?.(); };
+  const done = new Set(own ? data.done_topics : []);
+  const tools = manage && work;
+  const save = async (action, p, ok) => { const r = await act(action, { course_id: c.id, ...p }, { ok }); await reload?.(); return r; };
+  const move = (i, d) => { const ids = list.map((x) => x.id); [ids[i], ids[i + d]] = [ids[i + d], ids[i]]; return save('chapter.move', { ids }); };
+  const setChapter = (x, percent) => act('progress.save', { chapter_id: x.id, percent }, { now: (d) => { const ids = w.topicsIn(x.id).map((t) => t.id); return { ...d, progress: { ...d.progress, [x.id]: percent }, done_topics: percent >= 100 ? [...new Set([...d.done_topics, ...ids])] : d.done_topics.filter((t) => !ids.includes(t)) }; } });
+  const setTopic = (x, t, on) => act('topic.done', { id: t.id, done: on }, { now: (d) => { const l = on ? [...d.done_topics, t.id] : d.done_topics.filter((y) => y !== t.id); const all = w.topicsIn(x.id); return { ...d, done_topics: l, progress: { ...d.progress, [x.id]: Math.floor((100 * all.filter((y) => l.includes(y.id)).length) / all.length) } }; } });
+  const left = own ? list.filter((x) => (data.progress[x.id] || 0) < 100).length : 0;
   return (
     <>
-      <div className="bar">{m !== null && <p className="mastery"><span className="meter big"><i style={{ width: m + '%' }} /></span>{m}% studied <Help text="Mark how far you are in each chapter. The planner reads the unfinished ones first." /></p>}{manage && <Btn icon={Plus} kind="primary" onClick={() => setEdit({})}>Add chapters</Btn>}</div>
+      <div className="bar">{m !== null && !!list.length && <p className="mastery"><span className="meter big"><i style={{ width: m + '%' }} /></span>{left ? `${list.length - left} of ${list.length} chapters finished` : 'Every chapter is finished'} <Help text="Tick what you have finished. The study plan leaves it out and moves on to the rest." /></p>}{manage && <span className="bar-end">{own && !!list.length && <Btn icon={Pencil} aria-pressed={work} onClick={() => setWork(!work)}>{work ? 'Stop editing' : 'Edit syllabus'}</Btn>}<Btn icon={Plus} kind="primary" onClick={() => setEdit({})}>Add chapters</Btn></span>}</div>
       {!list.length && <Empty>{manage ? 'No chapters yet. Paste the syllabus, one chapter per line.' : 'Your CR has not added the syllabus yet.'}</Empty>}
       <ol className="chapters">
         {list.map((x, i) => {
-          const p = data.progress[x.id] || 0;
+          const p = own ? data.progress[x.id] || 0 : 0;
+          const topics = w.topicsIn(x.id);
+          const book = w.book.get(x.book_id);
+          const where = [books.length > 1 && book?.title, x.pages && `pages ${x.pages}`].filter(Boolean).join(', ');
           return (
-            <li key={x.id}>
-              <div className="chapter-text"><b>{x.title}</b>{x.topics && <span className="pre muted">{x.topics}</span>}</div>
-              {own && <div className="steps" role="group" aria-label={`Progress for ${x.title}`}>{[25, 50, 75, 100].map((s) => <button type="button" key={s} aria-pressed={p >= s} aria-label={`${s}%`} data-tip={{ 25: 'Started', 50: 'Half done', 75: 'Nearly done', 100: 'Finished' }[s]} onClick={() => act('progress.save', { chapter_id: x.id, percent: p === s ? s - 25 : s }, { now: (d) => ({ ...d, progress: { ...d.progress, [x.id]: p === s ? s - 25 : s } }) })} />)}</div>}
-              {manage && <div className="mini-actions"><Btn icon={ChevronUp} tip="Move up" disabled={!i} onClick={() => move(i, -1)} /><Btn icon={ChevronDown} tip="Move down" disabled={i === list.length - 1} onClick={() => move(i, 1)} /><Btn icon={Pencil} tip="Edit chapter" onClick={() => setEdit(x)} /><Btn icon={Trash2} tip="Delete chapter" onClick={() => setAsk({ title: `Delete ${x.title}?`, body: 'Students lose their progress on this chapter.', yes: 'Delete chapter', onYes: async () => { await act('chapter.delete', { id: x.id, course_id: c.id }, { ok: 'Chapter deleted' }); await reload?.(); } })} /></div>}
+            <li key={x.id} className={cx(p >= 100 && 'fin')}>
+              <div className="ch-line">
+                {own ? <Check2 checked={p >= 100} tip={p >= 100 ? 'Finished' : 'Mark the whole chapter as finished'} aria-label={`Finished: ${x.title}`} onChange={(on) => setChapter(x, on ? 100 : 0)} /> : null}
+                <div className="chapter-text"><b>{x.number && <span className="ch-no">{x.number}</span>}{x.title}</b>{where && <small className="muted">{where}</small>}</div>
+                {own && !tools && (topics.length ? <span className="muted small ch-count">{topics.filter((t) => done.has(t.id)).length} of {topics.length} topics</span> : <div className="steps" role="group" aria-label={`Progress for ${x.title}`}>{[25, 50, 75].map((s) => <button type="button" key={s} aria-pressed={p >= s} aria-label={`${s}%`} data-tip={{ 25: 'Started', 50: 'Half done', 75: 'Nearly done' }[s]} onClick={() => setChapter(x, p === s ? s - 25 : s)} />)}</div>)}
+                {tools && <div className="mini-actions"><Btn icon={ChevronUp} tip="Move up" disabled={!i} onClick={() => move(i, -1)} /><Btn icon={ChevronDown} tip="Move down" disabled={i === list.length - 1} onClick={() => move(i, 1)} /><Btn icon={Pencil} tip="Edit chapter" onClick={() => setEdit(x)} /><Btn icon={Trash2} tip="Delete chapter" onClick={() => setAsk({ title: `Delete ${x.title}?`, body: 'Its topics go too, and students lose their progress on this chapter.', yes: 'Delete chapter', onYes: () => save('chapter.delete', { id: x.id }, 'Chapter deleted') })} /></div>}
+              </div>
+              {(!!topics.length || tools) && <ul className="topiclist">
+                {topics.map((t) => <li key={t.id}>{tools ? <TopicEdit t={t} save={save} setAsk={setAsk} /> : own ? <Check2 checked={done.has(t.id)} onChange={(on) => setTopic(x, t, on)}>{t.title}</Check2> : t.title}</li>)}
+                {tools && <li><TopicAdd save={(title) => save('topic.save', { chapter_id: x.id, title })} /></li>}
+              </ul>}
             </li>
           );
         })}
       </ol>
-      {edit && <ChapterDialog c={c} x={edit} onClose={() => setEdit(null)} reload={reload} />}
+      {edit && <ChapterDialog c={c} x={edit} books={books} onClose={() => setEdit(null)} reload={reload} />}
       {ask}
     </>
   );
 }
-function ChapterDialog({ c, x, onClose, reload }) {
+function TopicEdit({ t, save, setAsk }) {
+  const [v, set] = useState(t.title);
+  return <span className="topic-edit"><input className="input" value={v} maxLength={200} aria-label="Topic" onChange={(e) => set(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={() => { const n = v.trim(); if (!n) set(t.title); else if (n !== t.title) save('topic.save', { id: t.id, title: n }); }} /><Btn icon={Trash2} tip="Delete topic" onClick={() => setAsk({ title: `Delete ${t.title}?`, yes: 'Delete topic', onYes: () => save('topic.delete', { id: t.id }) })} /></span>;
+}
+function TopicAdd({ save }) {
+  const [v, set] = useState('');
+  const add = async () => { if (!v.trim()) return; const x = v; set(''); if (!(await save(x))) set(x); };
+  return <form className="topic-edit" onSubmit={(e) => { e.preventDefault(); add(); }}><textarea className="input" rows={1} value={v} placeholder="Add a topic, or paste several lines" aria-label="Add topics" onChange={(e) => set(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); } }} /><Btn type="submit" icon={Plus} tip="Add" disabled={!v.trim()} /></form>;
+}
+function ChapterDialog({ c, x, books, onClose, reload }) {
   const { act } = useApp();
-  const [v, set] = useState({ title: x.title || '', topics: x.topics || '' });
+  const [v, set] = useState({ title: x.title || '', number: x.number || '', book_id: x.book_id ?? (books.length === 1 || !x.id ? (books.find((b) => b.main) || books[0])?.id ?? null : null), pages: x.pages || '', topics: '' });
+  const up = (k) => (y) => set({ ...v, [k]: y });
   const many = !x.id && v.title.trim().includes('\n');
   return (
     <Dialog title={x.id ? 'Edit chapter' : 'Add chapters'} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><DoBtn kind="primary" run={async () => { if (await act('chapter.save', { id: x.id, course_id: c.id, ...v }, { ok: 'Syllabus saved' })) { await reload?.(); onClose(); } }}>Save</DoBtn></>}>
-      <div className="form"><Field k="form.chapter.title" wide>{x.id ? <Input value={v.title} onChange={(title) => set({ ...v, title })} /> : <Area rows={5} value={v.title} onChange={(title) => set({ ...v, title })} />}</Field>{!many && <Field k="form.chapter.topics" wide><Area value={v.topics} onChange={(topics) => set({ ...v, topics })} /></Field>}</div>
+      <div className="form">
+        <Field k="form.chapter.title" wide>{x.id ? <Input value={v.title} onChange={up('title')} /> : <Area rows={6} value={v.title} onChange={up('title')} />}</Field>
+        {!many && <Field k="form.chapter.number"><Input value={v.number} onChange={up('number')} maxLength={12} /></Field>}
+        {!many && <Field k="form.chapter.pages"><Input value={v.pages} onChange={up('pages')} maxLength={60} /></Field>}
+        {books.length > 1 && <Field k="form.chapter.book_id" wide><Select empty value={v.book_id} onChange={up('book_id')} options={books.map((b) => [b.id, b.title])} /></Field>}
+        {!x.id && !many && <Field k="form.chapter.topics" wide><Area value={v.topics} onChange={up('topics')} /></Field>}
+      </div>
+      {x.id && <p className="muted small">Topics are changed right in the list.</p>}
     </Dialog>
   );
 }

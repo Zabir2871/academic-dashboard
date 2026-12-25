@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { go, store, useApp, useWorld } from './store.jsx';
-import { Btn, DoneBox, Empty, EventName, Page, Seg, Tag, Times, cx } from './ui.jsx';
+import { Btn, CrTag, DoneBox, Empty, EventName, Page, Seg, Tag, Times, cx } from './ui.jsx';
 import { DAYS_SHORT, addDays, diffDays, holidayOn, lanes, niceDate, relativeDay, startOfWeek, toMin, toTime, weekdayOf } from '../shared/schedule.js';
 import { Entry } from './Home.jsx';
 import { ItemForm } from './Item.jsx';
@@ -76,7 +76,7 @@ export function WeekGrid({ w, week, list, day, setDay, study = [], onSlot, onOpe
                 const style = { '--y': (x.a - lo) / (hi - lo), '--h': (x.b - x.a) / (hi - lo), '--l': x.lane / x.of, '--w': 1 / x.of };
                 if (x.s) return <a key={'s' + x.s.id} href="#/study" className={cx('tt-block study', x.s.done && 'done')} style={style} title={x.s.title}><b>{x.s.title}</b></a>;
                 const o = x.o;
-                return <button type="button" key={o.key} className={cx('tt-block', 'c-' + w.colour(o), w.isTask(o) && 'task', o.cancelled && 'cancelled', o.changed && 'moved', x.b - x.a < 60 && 'slim')} style={style} onClick={() => open(o)} aria-label={`${w.name(o, true)}, ${w.span(o.start, o.end)}${o.cancelled ? ', cancelled' : ''}`}><b>{w.name(o)}{w.done(o) && ' ✓'}</b><Times date={o.date} start={o.start} end={o.end} />{o.room && <span>{o.room}</span>}{(o.changed || o.cancelled) && <span className="mark">{o.cancelled ? 'Cancelled' : 'Moved'}</span>}</button>;
+                return <button type="button" key={o.key} className={cx('tt-block', 'c-' + w.colour(o), w.isTask(o) && 'task', o.cancelled && 'cancelled', o.changed && 'moved', x.b - x.a < 60 && 'slim')} style={style} onClick={() => open(o)} aria-label={`${w.name(o, true)}, ${w.span(o.start, o.end)}${o.cancelled ? ', cancelled' : ''}`}><b>{w.name(o)}{w.done(o) && ' ✓'}</b><Times date={o.date} start={o.start} end={o.end} />{o.room && <span>{o.room}</span>}{w.crOf(o.item) && <span className="by">{w.crOf(o.item).label || w.crOf(o.item).nickname}</span>}{(o.changed || o.cancelled) && <span className="mark">{o.cancelled ? 'Cancelled' : 'Moved'}</span>}</button>;
               })}
               {d === today && toMin(time) >= lo && toMin(time) <= hi && <i className="nowline" style={{ '--y': (toMin(time) - lo) / (hi - lo) }} />}
             </div>
@@ -116,8 +116,8 @@ export function Board({ w, onOpen, courseId }) {
               const res = w.results.get(o.key);
               return (
                 <div key={o.key} className={cx('bcard', 'c-' + w.colour(o), o.cancelled && 'cancelled', res?.done && 'done')}><DoneBox o={o} w={w} /><button type="button" onClick={() => (onOpen ? onOpen(o) : go(`item/${o.item_id}/${o.orig_date}`))}>
-                  <b><EventName o={o} w={w} /></b><span>{niceDate(o.date)}, <Times date={o.date} start={o.start} end={o.end} />{o.item.group_work && ', group'}</span>
-                  <small>{o.cancelled ? 'Cancelled' : res?.done ? (res.marks ? `${res.marks}${o.item.marks ? ` out of ${o.item.marks}` : ''}` : g.kind === 'deadline' ? 'Submitted' : 'Finished') : n >= 0 ? relativeDay(o.date, today) : 'Marks not written'}</small>
+                  <b><EventName o={o} w={w} /></b><span>{niceDate(o.date)}, <Times date={o.date} start={o.start} end={o.end} />{o.item.group_work && ', group'} <CrTag cr={w.crOf(o.item)} /></span>
+                  <small>{o.cancelled ? 'Cancelled' : res?.done ? (res.marks ? `${res.marks}${res.out_of || o.item.marks ? ` out of ${res.out_of || o.item.marks}` : ''}` : g.kind === 'deadline' ? 'Submitted' : 'Finished') : n >= 0 ? relativeDay(o.date, today) : 'Marks not written'}</small>
                 </button></div>
               );
             })}
